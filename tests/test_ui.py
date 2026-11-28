@@ -1,0 +1,646 @@
+"""UI regression tests with no service, network or user-config operations.
+
+Run: QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
+Optional: ZAPRET_UI_SCREENSHOTS=/path/to/output saves rendered test windows.
+"""
+
+import os
+import sys
+import tempfile
+import types
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if sys.platform != "win32":
+    # Only the Windows process sampler loads DLLs at import time. Do not change
+    # production Windows modules just to render widgets on Linux CI.
+    sys.modules.setdefault("winreg", types.ModuleType("winreg"))
+    sys.modules.setdefault("core.sysmon", types.ModuleType("core.sysmon"))
+
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtGui import QPalette
+from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox, QScrollArea, QSystemTrayIcon
+
+import app
+from core import config, results
+from ui.theme import COLORS, apply_theme, theme_colors
+from ui import state as ui_state
+from ui import monitor
+
+
+class PreviewWindow(app.MainWindow):
+    """Build real widgets but never start workers, timers or the service watcher."""
+
+    def __init__(self, root):
+        QMainWindow.__init__(self)
+        self.admin = True
+        self.cfg = dict(config.DEFAULTS, zapret_dir=str(root))
+        self.root = root
+        self.local_version = "v1.0"
+        self.strategy = "general (ALT1)"
+        self.service_state = "RUNNING"
+        self.winws = True
+        self.movie = None
+        self.update_info = None
+        self.worker = None
+        self._cancellable = False
+        self._build_ui()
+        self.theme_manager = QApplication.instance()._zapret_theme_manager
+        self.theme_manager.changed.connect(self._theme_changed)
+        self.tray = QSystemTrayIcon(self)
+        self._reload_history()
+        self._apply_status_view()
+        self._refresh_strategy_table()
+        self._refresh_schedule_label()
+        self._set_busy(False)
+        self.resize(1060, 760)
+
+    def closeEvent(self, event):
+        self._stop_gif()
+        event.accept()
+
+
+class InterfaceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.qt = QApplication.instance() or QApplication([])
+        apply_theme(cls.qt)
+
+    def setUp(self):
+        apply_theme(self.qt, "dark")
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root / "service.bat").write_text("rem test fixture", encoding="utf-8")
+        now = datetime.now()
+        self.names = ["general (ALT1)", "general (ALT2)", "general (ALT3)"]
+        for name in self.names:
+            (self.root / f"{name}.bat").write_text(
+                "rem fixture --dpi-desync=fake,multisplit --dpi-desync-split-pos=1\n",
+                encoding="utf-8",
+            )
+        self.history = [{
+            "ts": (now + timedelta(seconds=1)).isoformat(), "version": "v1.0",
+            "strategy": self.names[0], "ok": 23, "total": 25, "health": .92,
+            "mode": "quick", "verdict": "OK",
+        }]
+        self.snapshots = {
+            self.names[0]: results.StrategySnapshot(
+                results.StrategyScore(ok=23, fail=2), now + timedelta(seconds=1), self.root / "results.txt"
+            ),
+            self.names[1]: results.StrategySnapshot(
+                results.StrategyScore(ok=25), now - timedelta(days=1), self.root / "old.txt"
+            ),
+        }
+        patches = [
+            patch.object(config, "load_history", side_effect=lambda: self.history),
+            # Never let a test run rewrite the real user config or history.
+            patch.object(config, "save_config"),
+            patch.object(config, "append_history"),
+            patch.object(app.strategies, "strategy_names", return_value=self.names),
+            patch.object(results, "latest_snapshots", side_effect=lambda *a: self.snapshots),
+        ]
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+        self.window = PreviewWindow(self.root)
+        self.addCleanup(self.window.deleteLater)
+        self.addCleanup(self.window.close)
+
+    def tearDown(self):
+        # Dispose hidden dialogs while Qt is still alive, not at interpreter exit.
+        self.doCleanups()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    def test_overview_and_activity_are_separate(self):
+        self.assertEqual(self.window.tabs.count(), 3)
+        self.assertIsInstance(self.window.tabs.widget(0), QScrollArea)
+        self.assertTrue(self.window.tabs.widget(2).isAncestorOf(self.window.log))
+        self.assertIn("92%", self.window.lbl_last_result.text())
+        self.assertIn("202", self.window.lbl_last_result_sub.text())
+
+    def test_empty_results(self):
+        self.history.clear()
+        self.window._reload_history()
+        self.assertEqual(self.window.table.rowCount(), 0)
+        self.assertFalse(self.window.lbl_history_empty.isHidden())
+        self.assertTrue(self.window.result_bar.isHidden())
+        self.assertEqual(self.window.lbl_last_result.text(), "Нет результатов")
+
+    def test_historical_result_is_marked_stale(self):
+        entry = dict(self.history[0], version="v0.9")
+        self.window._update_result_summary(entry)
+        self.assertIn("устарели", self.window.lbl_last_result_sub.text())
+        self.assertEqual(self.window.result_bar.property("tone"), "muted")
+        entry = dict(self.history[0], ts=(datetime.now() - timedelta(days=2)).isoformat())
+        self.window._update_result_summary(entry)
+        self.assertIn("устарели", self.window.lbl_last_result_sub.text())
+
+    def test_result_sorting_is_numeric_and_selection_survives_refresh(self):
+        table = self.window.strat_table
+        table.sortItems(1, Qt.SortOrder.DescendingOrder)
+        self.assertEqual(table.item(0, 0).text(), self.names[1])
+        self.assertEqual(table.item(1, 0).text(), self.names[0])
+        table.selectRow(0)
+        self.window._refresh_strategy_table()
+        self.assertEqual(self.window._selected_strategy_name(), self.names[1])
+        self.assertEqual(table.item(0, 0).text(), self.names[1])
+
+    def test_statuses_are_independent(self):
+        self.window.strategy = self.names[1]
+        self.window._refresh_strategy_table()
+        table = self.window.strat_table
+        for row in range(table.rowCount()):
+            if table.item(row, 0).text() == self.names[1]:
+                self.assertEqual(
+                    table.item(row, 3).data(Qt.ItemDataRole.UserRole),
+                    ["Текущая", "Лучшая", "Устарело"],
+                )
+
+    def test_operation_visible_on_every_tab(self):
+        self.window._cancellable = True
+        self.window._set_busy(True)
+        self.window._set_test_progress(8, 22)
+        self.window.tabs.setCurrentIndex(1)
+        self.assertFalse(self.window.operation.isHidden())
+        self.assertFalse(self.window.btn_cancel.isHidden())
+        self.assertEqual(self.window.progress.value(), 36)
+        self.assertFalse(self.window.btn_full.isEnabled())
+        self.window._set_busy(False)
+        self.assertTrue(self.window.operation.isHidden())
+        self.assertTrue(self.window.btn_full.isEnabled())
+
+    def test_read_only_mode(self):
+        self.window.admin = False
+        self.window._set_busy(False)
+        self.assertFalse(self.window.btn_quick.isEnabled())
+        self.assertFalse(self.window.btn_strat_switch.isEnabled())
+        self.assertTrue(self.window.btn_check.isEnabled())
+
+    def test_missing_folder_has_actionable_state(self):
+        self.window.root = self.root / "does-not-exist"
+        with patch.object(app.winutil, "service_state") as service:
+            self.window.refresh_status()
+        service.assert_not_called()
+        self.assertIn("Укажите папку", self.window.lbl_service.text())
+        self.assertTrue(self.window.result_bar.isHidden())
+
+    def test_disable_strategy_confirmation_and_worker(self):
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No), \
+             patch.object(self.window, "_start_task") as task:
+            self.window.disable_strategy()
+            task.assert_not_called()
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
+             patch.object(self.window, "_start_task") as task:
+            self.window.disable_strategy()
+        work = task.call_args.args[1]
+        with patch.object(app.winutil, "stop_service", return_value=True) as stop, \
+             patch.object(app.winutil, "winws_running", side_effect=[True, False]), \
+             patch.object(app.winutil, "kill_winws") as kill:
+            work(lambda text: None, None)
+            stop.assert_called_once()
+            kill.assert_called_once()
+        with patch.object(app.winutil, "stop_service", return_value=False), \
+             patch.object(app.winutil, "kill_winws") as kill:
+            with self.assertRaises(RuntimeError):
+                work(lambda text: None, None)
+            kill.assert_not_called()
+
+    def test_disable_button_state_and_watcher_during_stop(self):
+        self.window.strat_table.setCurrentCell(-1, -1)
+        self.window._update_strategy_actions()
+        self.assertTrue(self.window.btn_strat_disable.isEnabled())
+        self.window._set_busy(True)
+        self.assertFalse(self.window.btn_strat_disable.isEnabled())
+        self.window._quitting = False
+        self.window._watch_expected_running = True
+        self.window.worker = object()
+        with patch.object(self.window, "_start_watch_restart") as restart:
+            self.window._on_watch_result("STOPPED", False)
+            restart.assert_not_called()
+        self.window.worker = None
+        self.window.service_state = "STOPPED"
+        self.window.winws = False
+        self.window._watch_expected_running = False
+        self.window._set_busy(False)
+        self.assertFalse(self.window.btn_strat_disable.isEnabled())
+        self.window._watch_epoch = 1
+        self.window._on_watch_result("RUNNING", True, 0)
+        self.assertFalse(self.window._watch_expected_running)
+        self.assertEqual(self.window.service_state, "STOPPED")
+        with patch.object(self.window, "_start_watch_restart") as restart:
+            self.window._on_watch_result("STOPPED", False)
+            restart.assert_not_called()
+        self.window.admin = False
+        self.window.service_state = "RUNNING"
+        self.window._update_strategy_actions()
+        self.assertFalse(self.window.btn_strat_disable.isEnabled())
+
+    def test_recovery_controls_and_guidance(self):
+        self.window._update_guidance()
+        self.assertIn("Быстрая проверка", self.window.lbl_next_step.text())
+        self.window.strategy = ""
+        self.window._update_guidance()
+        self.assertIn("Первый запуск", self.window.lbl_next_step.text())
+        self.window._set_busy(True)
+        self.assertFalse(self.window.btn_backup.isEnabled())
+        self.assertFalse(self.window.btn_restore.isEnabled())
+        self.window._set_busy(False)
+        self.window.admin = False
+        self.window._set_busy(False)
+        self.assertFalse(self.window.btn_restore.isEnabled())
+
+    def test_recovery_failure_is_not_reported_as_success(self):
+        with patch.object(QMessageBox, "warning") as warning, \
+             patch.object(self.window, "refresh_status"), \
+             patch.object(config, "save_config") as save:
+            self.window._update_finished({
+                "rolled_back": True, "error": "Проверка не удалась",
+                "backup": Path("recovery-test.zip"),
+            })
+        warning.assert_called_once()
+        self.assertIn("восстановлены", warning.call_args.args[2])
+        save.assert_not_called()
+
+    def test_recovery_dialogs_render_in_both_themes(self):
+        points = [(Path("recovery-test.zip"), {
+            "created": "2026-11-12T12:00:00", "version": "v1.0", "kind": "update",
+            "root": str(self.root), "strategy": self.names[0], "was_running": True,
+        })]
+        for mode in ("dark", "light"):
+            apply_theme(self.qt, mode)
+            for name, dialog in (("recovery", app.RecoveryDialog(points, self.window)),
+                                 ("usage", app.UsageDialog(self.window))):
+                dialog.show()
+                self.qt.processEvents()
+                self.assertFalse(dialog.grab().isNull())
+                output = os.environ.get("ZAPRET_UI_SCREENSHOTS")
+                if output:
+                    Path(output).mkdir(parents=True, exist_ok=True)
+                    dialog.grab().save(str(Path(output) / f"{mode}-{name}.png"))
+                if name == "recovery":
+                    self.assertEqual(dialog.selected_backup(), points[0][0])
+                    self.assertIn("будет запущена", dialog.details.text())
+                dialog.close()
+                dialog.deleteLater()
+
+    def test_list_changes_dialog_shows_diff_without_changing_files(self):
+        folder = self.root / "lists"
+        folder.mkdir()
+        path = folder / "list-general.txt"
+        path.write_bytes(b"local.example\n")
+        state = {"version": 1, "files": {"lists/list-general.txt": {
+            "base": None, "pending": app.listmerge.encode(b"upstream.example\n"),
+            "reason": "Нет подтверждённой исходной версии списка",
+        }}}
+        for mode in ("light", "dark"):
+            apply_theme(self.qt, mode)
+            dialog = app.ListChangesDialog(self.root, state, self.window)
+            dialog.show()
+            self.qt.processEvents()
+            self.assertIn("local.example", dialog.local.toPlainText())
+            self.assertIn("+upstream.example", dialog.diff.toPlainText())
+            output = os.environ.get("ZAPRET_UI_SCREENSHOTS")
+            if output:
+                Path(output).mkdir(parents=True, exist_ok=True)
+                dialog.grab().save(str(Path(output) / f"{mode}-list-changes.png"))
+            dialog.reject()
+            dialog.deleteLater()
+            self.assertEqual(path.read_bytes(), b"local.example\n")
+
+    def test_update_passes_mandatory_check_and_phase_callback(self):
+        self.window.cfg["full_check_after_update"] = False
+        with patch.object(self.window, "_save_ui_state"), \
+             patch.object(self.window, "_start_task") as task:
+            self.window.start_update(app.versions.UpdateInfo("v1", "v2", True))
+        self.assertFalse(task.call_args.kwargs["cancellable"])
+        with patch.object(app.safeupdate, "update", return_value={"rolled_back": True}) as update:
+            data = task.call_args.args[1](lambda text: None, None)
+        self.assertEqual(data["info"].remote, "v2")
+        self.assertFalse(update.call_args.kwargs["full_check"])
+        self.assertTrue(update.call_args.kwargs["refresh_network_lists"])
+        self.assertTrue(update.call_args.kwargs["cleanup_backup"])
+        self.assertEqual(update.call_args.kwargs["run_tests"], self.window._run_tests)
+        self.window._recovery_active = False
+
+    def test_update_options_round_trip(self):
+        dialog = app.SettingsDialog(dict(config.DEFAULTS), self.window)
+        self.addCleanup(dialog.deleteLater)
+        self.assertTrue(dialog.refresh_network_lists.isChecked())
+        self.assertTrue(dialog.cleanup_update_backup.isChecked())
+        dialog.refresh_network_lists.setChecked(False)
+        dialog.cleanup_update_backup.setChecked(False)
+        data = dialog.result_settings()
+        self.assertFalse(data["refresh_network_lists"])
+        self.assertFalse(data["cleanup_update_backup"])
+        dialog.reject()
+
+    def test_success_notice_does_not_offer_deleted_backup(self):
+        result = results.TestResult(Path("fixture.txt"), best=self.names[0],
+                                    scores={self.names[0]: results.StrategyScore(ok=10)})
+        data = {
+            "info": app.versions.UpdateInfo("v1", "v2", True),
+            "run": types.SimpleNamespace(result=result), "full_check": False,
+            "old_strategy": self.names[0], "old_exists": True, "was_running": True,
+            "backup_deleted": True, "network_lists_refreshed": True,
+            "outcome": types.SimpleNamespace(mode="zip", backup=Path("deleted-copy.zip"), list_conflicts=[]),
+        }
+        with patch.object(config, "save_config"), patch.object(self.window, "refresh_status"), \
+             patch.object(self.window, "_record"), patch.object(self.window, "_maybe_switch"):
+            self.window._update_finished(data)
+        text = self.window.notice.text.text()
+        self.assertIn("копии сохранены", text)
+        self.assertIn("удалена", text)
+        self.assertNotIn("deleted-copy.zip", text)
+        self.assertNotIn("Для возврата", text)
+
+    def test_double_click_opens_help_without_switching_service(self):
+        with patch.object(app, "StrategyHelpDialog") as dialog_type:
+            dialog = dialog_type.return_value
+            dialog.list.count.return_value = len(self.names)
+            dialog.list.item.side_effect = lambda row: types.SimpleNamespace(text=lambda: self.names[row])
+            with patch.object(self.window, "switch_selected_strategy") as switch:
+                self.window.strat_table.doubleClicked.emit(self.window.strat_table.model().index(0, 0))
+            switch.assert_not_called()
+            dialog.exec.assert_called_once()
+            dialog.list.setCurrentRow.assert_called_once_with(0)
+
+    def test_schedule_summary_is_shared(self):
+        self.window.cfg["schedule_enabled"] = False
+        self.window._refresh_schedule_label()
+        self.assertEqual(self.window.lbl_schedule.text(), self.window.lbl_overview_schedule.text())
+        self.assertIn("отключены", self.window.lbl_overview_schedule.text())
+
+    def test_settings_round_trip_and_service_dependencies(self):
+        cfg = dict(config.DEFAULTS, quick_check_hours=7, watch_service=False, custom_gif="custom.gif")
+        dialog = app.SettingsDialog(cfg)
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.close)
+        self.assertEqual(dialog.result_settings(), cfg)
+        self.assertEqual(dialog.tabs.count(), 6)
+        for index in range(6):
+            self.assertIsInstance(dialog.tabs.widget(index), QScrollArea)
+        self.assertFalse(dialog.watch_seconds.isEnabled())
+        dialog.watch_enabled.setChecked(True)
+        self.assertTrue(dialog.watch_seconds.isEnabled())
+        dialog.quick_hours.setValue(9)
+        self.assertEqual(dialog.result_settings()["quick_check_hours"], 9)
+
+    def test_render_all_pages(self):
+        output = os.environ.get("ZAPRET_UI_SCREENSHOTS")
+        if output:
+            Path(output).mkdir(parents=True, exist_ok=True)
+        self.window.show()
+        for index in range(3):
+            self.window.tabs.setCurrentIndex(index)
+            self.qt.processEvents()
+            image = self.window.grab()
+            self.assertFalse(image.isNull())
+            if output:
+                self.assertTrue(image.save(str(Path(output) / f"main-{index}.png")))
+        self.window.resize(900, 640)
+        self.window.tabs.setCurrentIndex(0)
+        self.window._cancellable = True
+        self.window._set_busy(True)
+        self.window.lbl_operation.setText("Проверка стратегий · обход DPI временно приостановлен")
+        self.window._set_test_progress(8, 22)
+        self.qt.processEvents()
+        if output:
+            self.window.grab().save(str(Path(output) / "operation.png"))
+        dialog = app.SettingsDialog(dict(config.DEFAULTS), self.window)
+        dialog.show()
+        for index in range(dialog.tabs.count()):
+            dialog.tabs.setCurrentIndex(index)
+            self.qt.processEvents()
+            self.assertFalse(dialog.grab().isNull())
+            if output:
+                dialog.grab().save(str(Path(output) / f"settings-{index}.png"))
+        dialog.close()
+        dialog.deleteLater()
+
+    def test_strategy_filters_search_and_clear_hidden_selection(self):
+        table = self.window.strat_table
+        self.window.strategy_filter.setCurrentIndex(self.window.strategy_filter.findData("stale"))
+        visible = [table.item(row, 0).text() for row in range(table.rowCount()) if not table.isRowHidden(row)]
+        self.assertEqual(visible, [self.names[1]])
+        self.assertEqual(table.currentRow(), -1)
+        self.assertFalse(self.window.btn_strat_switch.isEnabled())
+        self.window.strategy_search.setText("alt3")
+        self.assertFalse(self.window.lbl_strategy_empty.isHidden())
+        self.window.strategy_filter.setCurrentIndex(self.window.strategy_filter.findData("untested"))
+        self.assertTrue(table.isRowHidden(0))
+        self.assertEqual(self.window.strategy_filters.count.text(), "1 из 3")
+        self.window.strategy_search.clear()
+        self.window.strategy_filter.setCurrentIndex(0)
+        self.assertTrue(all(not table.isRowHidden(row) for row in range(table.rowCount())))
+
+    def test_filters_survive_sort_and_data_refresh(self):
+        self.window.strategy_filter.setCurrentIndex(self.window.strategy_filter.findData("current"))
+        table = self.window.strat_table
+        table.sortItems(1, Qt.SortOrder.DescendingOrder)
+        self.window._refresh_strategy_table()
+        visible = [table.item(row, 0).text() for row in range(table.rowCount()) if not table.isRowHidden(row)]
+        self.assertEqual(visible, [self.names[0]])
+
+    def test_light_and_dark_palettes_have_live_semantic_colors(self):
+        for mode in ("light", "dark"):
+            apply_theme(self.qt, mode)
+            self.qt.processEvents()
+            self.assertEqual(self.qt.palette().color(QPalette.ColorRole.Window).name(), COLORS[mode]["bg"])
+            self.assertEqual(self.window.lbl_service.property("tone"), "success")
+            self.assertFalse(self.window.btn_settings.icon().isNull())
+            self.assertEqual(theme_colors(), COLORS[mode])
+            self.assertNotIn("@", self.qt.styleSheet())
+
+    def test_system_theme_tracks_changes_and_explicit_theme_ignores_them(self):
+        manager = apply_theme(self.qt, "system")
+        original_scheme = manager._scheme
+        self.addCleanup(setattr, manager, "_scheme", original_scheme)
+        manager._system_changed(Qt.ColorScheme.Light)
+        self.assertEqual(theme_colors(), COLORS["light"])
+        manager._system_changed(Qt.ColorScheme.Dark)
+        self.assertEqual(theme_colors(), COLORS["dark"])
+        manager.set_mode("light")
+        manager._system_changed(Qt.ColorScheme.Dark)
+        self.assertEqual(theme_colors(), COLORS["light"])
+        manager.set_mode("invalid")
+        self.assertEqual(manager.mode, "dark")
+
+    def test_theme_preview_cancel_and_save(self):
+        dialog = app.SettingsDialog(dict(config.DEFAULTS), self.window)
+        self.addCleanup(dialog.deleteLater)
+        dialog.theme_combo.setCurrentIndex(dialog.theme_combo.findData("light"))
+        self.assertEqual(theme_colors(), COLORS["light"])
+        dialog.reject()
+        self.assertEqual(theme_colors(), COLORS["dark"])
+        dialog.theme_combo.setCurrentIndex(dialog.theme_combo.findData("system"))
+        self.assertEqual(dialog.result_settings()["theme"], "system")
+        dialog.accept()
+        self.assertEqual(self.qt._zapret_theme_manager.mode, "system")
+
+    def test_layout_round_trip_and_invalid_state(self):
+        self.window.resize(720, 520)
+        self.window.strat_table.setColumnWidth(1, 220)
+        self.window.strat_table.sortItems(1, Qt.SortOrder.DescendingOrder)
+        self.window.strategy_filter.setCurrentIndex(self.window.strategy_filter.findData("untested"))
+        self.window.tabs.setCurrentIndex(2)
+        saved = ui_state.capture(self.window)
+        self.window.strat_table.setColumnWidth(1, 160)
+        self.window.strat_table.sortItems(0, Qt.SortOrder.AscendingOrder)
+        self.window.strategy_filter.setCurrentIndex(0)
+        self.window.tabs.setCurrentIndex(0)
+        ui_state.restore(self.window, saved)
+        self.assertEqual(self.window.strat_table.columnWidth(1), 220)
+        self.assertEqual(self.window.strat_table.horizontalHeader().sortIndicatorSection(), 1)
+        self.assertEqual(self.window.strat_table.horizontalHeader().sortIndicatorOrder(), Qt.SortOrder.DescendingOrder)
+        self.assertEqual(self.window.tabs.currentIndex(), 2)
+        self.assertEqual(self.window.strategy_filter.currentData(), "untested")
+        for state in (None, [], "broken", {"version": 1, "geometry": "!!!", "tab": -1}, {"version": 999}):
+            ui_state.restore(self.window, state)
+        self.assertTrue(ui_state.decode("not base64").isEmpty())
+
+    def test_layout_save_does_not_replace_operational_settings(self):
+        self.window.cfg["quick_check_hours"] = 9
+        with patch.object(config, "save_config") as save:
+            self.window._save_ui_state()
+        self.assertEqual(save.call_args.args[0]["quick_check_hours"], 9)
+        self.assertEqual(save.call_args.args[0]["ui_state"]["version"], 1)
+
+    def test_real_window_startup_restores_theme_and_layout_without_services(self):
+        self.window.strat_table.setColumnWidth(1, 230)
+        cfg = dict(config.DEFAULTS, zapret_dir=str(self.root), theme="light",
+                   ui_state=ui_state.capture(self.window))
+        with patch.object(config, "load_config", return_value=cfg), \
+             patch.object(app.MainWindow, "_build_tray", lambda window: setattr(window, "tray", QSystemTrayIcon(window))), \
+             patch.object(app.MainWindow, "_setup_timer"), \
+             patch.object(app.MainWindow, "_setup_scheduler"), \
+             patch.object(app.MainWindow, "_setup_watcher"), \
+             patch.object(app.winutil, "installed_strategy", return_value=self.names[0]), \
+             patch.object(app.winutil, "service_state", return_value="RUNNING"), \
+             patch.object(app.winutil, "winws_running", return_value=True), \
+             patch.object(app.QTimer, "singleShot"):
+            window = app.MainWindow(admin=True)
+        self.assertEqual(theme_colors(), COLORS["light"])
+        self.assertEqual(window.strat_table.columnWidth(1), 230)
+        self.qt.aboutToQuit.disconnect(window._save_ui_state)
+        window._stop_gif()
+        window.deleteLater()
+
+    def test_list_editor_preserves_unsaved_changes_on_cancel(self):
+        folder = self.root / "lists"
+        folder.mkdir()
+        file = folder / "list-general-user.txt"
+        file.write_text("example.org\n", encoding="utf-8")
+        dialog = app.ListsDialog(str(self.root), self.window)
+        self.addCleanup(dialog.deleteLater)
+        dialog.editor.setPlainText("changed.example\n")
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel):
+            dialog.reject()
+        self.assertTrue(dialog._dirty)
+        self.assertEqual(file.read_text(encoding="utf-8"), "example.org\n")
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Save):
+            dialog.reject()
+        self.assertEqual(file.read_text(encoding="utf-8"), "changed.example\n")
+        self.assertFalse(dialog._dirty)
+
+    def test_success_notice_does_not_block_or_steal_focus(self):
+        self.window.show()
+        self.window.tabs.setCurrentIndex(1)
+        self.window.strategy_search.setFocus()
+        self.qt.processEvents()
+        with patch.object(QMessageBox, "information") as message:
+            self.window.notice.show_message("Готово", "<b>буквальный текст</b>", duration=0)
+            self.qt.processEvents()
+        message.assert_not_called()
+        self.assertFalse(self.window.notice.isHidden())
+        self.assertIn("<b>", self.window.notice.text.text())
+        self.assertEqual(self.qt.focusWidget(), self.window.strategy_search)
+        self.assertFalse(self.window.notice.timer.isActive())
+        self.window.notice.show_message("Готово", "Обновлено", duration=5000)
+        self.assertTrue(self.window.notice.timer.isActive())
+        self.window.notice.dismiss()
+        self.assertTrue(self.window.notice.isHidden())
+        self.assertFalse(self.window.notice.timer.isActive())
+
+    def test_actual_success_handlers_use_notices_but_degradation_is_a_dialog(self):
+        with patch.object(self.window, "refresh_status"), \
+             patch.object(self.window, "_record"), \
+             patch.object(self.window, "_mark_quick_done"), \
+             patch.object(QMessageBox, "information") as info, \
+             patch.object(QMessageBox, "warning") as warning:
+            self.window._update_checked(app.versions.UpdateInfo("v1", "v1", False), silent=False)
+            self.assertIn("Обновлений нет", self.window.notice.text.text())
+            self.window._quick_finished({
+                "run": types.SimpleNamespace(result=None), "name": self.names[0],
+                "score": results.StrategyScore(ok=23, fail=2),
+            })
+            self.assertIn("Быстрая проверка", self.window.notice.text.text())
+            info.assert_not_called()
+            warning.assert_not_called()
+            self.window._quick_finished({
+                "run": types.SimpleNamespace(result=None), "name": self.names[0],
+                "score": results.StrategyScore(ok=2, fail=23),
+            })
+            warning.assert_called_once()
+
+    def test_auxiliary_windows_render_in_both_themes(self):
+        (self.root / "lists").mkdir()
+        (self.root / "lists" / "list-general-user.txt").write_text("example.org\n", encoding="utf-8")
+        stats = types.SimpleNamespace(
+            running=True, pids=[1234], denied=False, measured=True, cpu_percent=2.3,
+            working_set_mb=24.5, private_mb=22, read_bps=1024, write_bps=512,
+            read_total_mb=10, write_total_mb=2, threads=6, handles=40,
+        )
+        with patch.object(monitor.sysmon, "ProcessSampler", create=True) as sampler, \
+             patch.object(monitor.sysmon, "total_ram_mb", return_value=16384, create=True), \
+             patch.object(app.maintenance, "read_extra_hosts", return_value=""), \
+             patch.object(app.maintenance, "hosts_state", return_value="current"):
+            sampler.return_value.sample.return_value = stats
+            dialogs = [app.ListsDialog(str(self.root), self.window),
+                       app.StrategyHelpDialog(str(self.root), self.window),
+                       app.MaintenanceDialog(str(self.root), self.window),
+                       app.MiniMonitorDialog(self.window)]
+            maintenance_dialog = dialogs[2]
+            maintenance_dialog._diagnostic_report = [("ok", "Служба работает"), ("warn", "Проверить hosts")]
+            for mode in ("light", "dark"):
+                apply_theme(self.qt, mode)
+                for index, dialog in enumerate(dialogs):
+                    dialog.show()
+                    self.qt.processEvents()
+                    self.assertFalse(dialog.grab().isNull())
+                    output = os.environ.get("ZAPRET_UI_SCREENSHOTS")
+                    if output:
+                        Path(output).mkdir(parents=True, exist_ok=True)
+                        dialog.grab().save(str(Path(output) / f"{mode}-dialog-{index}.png"))
+                for index in range(maintenance_dialog.tabs.count()):
+                    maintenance_dialog.tabs.setCurrentIndex(index)
+                    self.qt.processEvents()
+                    self.assertIsInstance(maintenance_dialog.tabs.widget(index), QScrollArea)
+                    if output:
+                        maintenance_dialog.grab().save(str(Path(output) / f"{mode}-maintenance-{index}.png"))
+                settings = app.SettingsDialog(dict(config.DEFAULTS, theme=mode), self.window)
+                settings.show()
+                for index in range(settings.tabs.count()):
+                    settings.tabs.setCurrentIndex(index)
+                    self.qt.processEvents()
+                    if output:
+                        settings.grab().save(str(Path(output) / f"{mode}-settings-{index}.png"))
+                settings.close()
+                settings.deleteLater()
+                self.window.show()
+                for index in range(3):
+                    self.window.tabs.setCurrentIndex(index)
+                    self.qt.processEvents()
+                    if output:
+                        self.window.grab().save(str(Path(output) / f"{mode}-main-{index}.png"))
+            for dialog in dialogs:
+                dialog.close()
+                if not isinstance(dialog, app.MiniMonitorDialog):
+                    dialog.deleteLater()
+
+
+if __name__ == "__main__":
+    unittest.main()
