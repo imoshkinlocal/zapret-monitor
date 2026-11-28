@@ -75,6 +75,7 @@ def update(root, target, *, strategy, full_check, run_tests, log, cancel,
                              capture_hosts=refresh_network_lists)
     log(f"[monitor] Точка восстановления: {backup}")
     changed = False
+    hosts_state: str | None = None
     try:
         if cancel.is_set():
             raise recovery.RecoveryError("Обновление отменено до установки.")
@@ -94,6 +95,7 @@ def update(root, target, *, strategy, full_check, run_tests, log, cancel,
             maintenance.apply_hosts(hosts)
             if maintenance.hosts_state(hosts) != "current":
                 raise recovery.RecoveryError("Не удалось проверить новый блок zapret в hosts.")
+            hosts_state = "current"
             maintenance.flush_dns()
             log(f"[monitor] Обновлены блок zapret в hosts и IPSet ({count} адресов).")
         if cancel.is_set():
@@ -122,10 +124,17 @@ def update(root, target, *, strategy, full_check, run_tests, log, cancel,
         listmerge.verify(root, outcome.list_hashes)
         stop(log)  # Test processes must not interfere with the real service.
         resume({"strategy": strategy, "was_running": was_running}, root, log)
+        if hosts_state is None:
+            # The option was off: report what is actually in the file instead
+            # of implying that the block was updated.
+            hosts_state = maintenance.hosts_state()
         data = {"outcome": outcome, "run": run, "full_check": check_all,
                 "old_strategy": strategy, "old_exists": bool(strategy),
                 "was_running": was_running, "backup": backup, "rolled_back": False,
-                "network_lists_refreshed": refresh_network_lists, "backup_deleted": False}
+                "network_lists_refreshed": refresh_network_lists,
+                "hosts_state": hosts_state,
+                "hosts_checked": bool(refresh_network_lists),
+                "backup_deleted": False}
     except Exception as exc:
         if not changed:
             return {"rolled_back": True, "backup": backup, "error": str(exc), "unchanged": True}

@@ -83,6 +83,45 @@ class RecoveryTests(RecoveryFixture):
         self.assertEqual(maintenance.snapshot_hosts_block(), "")
         self.assertIn("localhost", self.hosts.read_text(encoding="utf-8"))
 
+    def test_manual_hosts_entries_are_detected_and_repaired_without_duplicates(self):
+        # The user copied the upstream hosts file by hand: mappings are there,
+        # but the managed markers are not. This is the state that used to be
+        # reported as "updated" while the Hosts tab still asked for an update.
+        remote = "2.2.2.2 new.site\n3.3.3.3 other.site"
+        self.hosts.write_text(
+            "127.0.0.1 localhost\n2.2.2.2   new.site\n3.3.3.3 other.site\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(maintenance.hosts_state(remote), "missing")
+        self.assertTrue(maintenance.hosts_mappings_without_block(remote))
+
+        maintenance.apply_hosts(remote)
+
+        text = self.hosts.read_text(encoding="utf-8")
+        self.assertEqual(text.count("new.site"), 1)
+        self.assertEqual(text.count("other.site"), 1)
+        self.assertEqual(text.count(maintenance.HOSTS_BEGIN), 1)
+        self.assertEqual(text.count(maintenance.HOSTS_END), 1)
+        self.assertEqual(maintenance.hosts_state(remote), "current")
+
+    def test_hosts_state_ignores_spacing_and_line_order(self):
+        self.hosts.write_text(
+            "127.0.0.1 localhost\n"
+            + maintenance.HOSTS_BEGIN
+            + "\n2.2.2.2 new.site\n1.2.3.4 custom.site\n"
+            + maintenance.HOSTS_END
+            + "\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            maintenance.hosts_state("2.2.2.2   new.site"),
+            "current",
+        )
+        self.assertEqual(
+            maintenance.hosts_state("9.9.9.9 newer.site"),
+            "outdated",
+        )
+
     def test_automatic_delete_refuses_manual_and_safety_copies(self):
         for kind in ("manual", "safety"):
             backup = self.snapshot(kind=kind)
@@ -265,6 +304,12 @@ class SafeUpdateTests(RecoveryFixture):
         self.assertFalse(data["rolled_back"])
         self.assertTrue(data["network_lists_refreshed"])
         self.assertIn("system/zapret-hosts-block.txt", recovery.inspect(data["backup"])["files"])
+
+    def test_update_without_refresh_reports_actual_hosts_state(self):
+        data = self.update(refresh_network_lists=False)
+        self.assertFalse(data["network_lists_refreshed"])
+        self.assertFalse(data["hosts_checked"])
+        self.assertEqual(data["hosts_state"], "current")
 
     def test_failed_test_restores_hosts_and_ipset_after_online_refresh(self):
         old = maintenance.snapshot_hosts_block()

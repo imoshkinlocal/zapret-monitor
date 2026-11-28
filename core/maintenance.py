@@ -508,7 +508,30 @@ def hosts_state(new_content: str | None = None) -> str:
     body = match.group(0) if match else ""
     body = body.replace(HOSTS_BEGIN, "").replace(HOSTS_END, "")
     expected = merge_hosts(new_content, read_extra_hosts())
-    return "current" if body.strip() == expected.strip() else "outdated"
+    # Hosts files get rewritten by other tools with different spacing, line
+    # endings and ordering. Compare the mappings themselves, not raw bytes, so
+    # a cosmetic edit does not look like a pending update.
+    installed = {line.casefold() for line in _mapping_lines(body)}
+    required = {line.casefold() for line in _mapping_lines(expected)}
+    return "current" if installed == required else "outdated"
+
+
+def hosts_mappings_without_block(new_content: str, *, with_extras: bool = False) -> bool:
+    """True when the expected entries are already present, but without markers.
+
+    This is what a manual install looks like: the user copies the upstream hosts
+    file as is. The mappings are there, yet ``hosts_state`` reports ``missing``
+    because it cannot find the managed block.
+    """
+    current = read_hosts()
+    if HOSTS_BEGIN in current or HOSTS_END in current:
+        return False
+    source = merge_hosts(new_content, read_extra_hosts()) if with_extras else new_content
+    expected = {line.casefold() for line in _mapping_lines(source)}
+    if not expected:
+        return False
+    present = {line.casefold() for line in _mapping_lines(current)}
+    return expected <= present
 
 
 def _write_hosts(text: str) -> None:
@@ -535,7 +558,17 @@ def apply_hosts(new_content: str) -> None:
     if HOSTS_BEGIN in current and HOSTS_END in current:
         updated = _hosts_pattern().sub(block, current, count=1)
     else:
-        updated = current.rstrip("\n") + "\n\n" + block
+        # A hosts file copied manually from the release already contains these
+        # mappings but no markers. Drop equivalent lines before appending the
+        # block, so every hostname appears once even if spacing differs.
+        merged_keys = {line.casefold() for line in _normalize_hosts_lines(merged)}
+        kept = []
+        for line in current.splitlines():
+            normalized = _normalize_hosts_lines(line)
+            if normalized and normalized[0].casefold() not in merged_keys:
+                kept.append(line)
+        prefix = "\n".join(kept).rstrip("\n")
+        updated = (prefix + "\n\n" if prefix.strip() else "") + block
     _write_hosts(updated)
 
 

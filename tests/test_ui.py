@@ -357,6 +357,25 @@ class InterfaceTests(unittest.TestCase):
         self.assertNotIn("deleted-copy.zip", text)
         self.assertNotIn("Для возврата", text)
 
+    def test_update_report_does_not_claim_hosts_when_option_is_off(self):
+        result = results.TestResult(Path("fixture.txt"), best=self.names[0],
+                                    scores={self.names[0]: results.StrategyScore(ok=10)})
+        data = {
+            "info": app.versions.UpdateInfo("v1", "v2", True),
+            "run": types.SimpleNamespace(result=result), "full_check": False,
+            "old_strategy": self.names[0], "old_exists": True, "was_running": True,
+            "backup_deleted": True, "network_lists_refreshed": False,
+            "hosts_state": "missing",
+            "outcome": types.SimpleNamespace(mode="zip", backup=Path("copy.zip"), list_conflicts=[]),
+        }
+        with patch.object(config, "save_config"), patch.object(self.window, "refresh_status"), \
+             patch.object(self.window, "_record"), patch.object(self.window, "_maybe_switch"):
+            self.window._update_finished(data)
+        text = self.window.notice.text.text()
+        self.assertIn("Системный hosts не менялся", text)
+        self.assertIn("Блока zapret в hosts нет", text)
+        self.assertNotIn("обновлён и проверен", text)
+
     def test_double_click_opens_help_without_switching_service(self):
         with patch.object(app, "StrategyHelpDialog") as dialog_type:
             dialog = dialog_type.return_value

@@ -1395,7 +1395,7 @@ class MaintenanceDialog(QDialog):
             self.hosts_status.setText(str(exc))
             return
         labels = {
-            "missing": "В hosts нет блока zapret — можно добавить.",
+            "missing": "В hosts нет блока zapret (маркеров Zapret Monitor) — можно добавить.",
             "current": "Блок zapret есть в hosts.",
         }
         self.hosts_status.setText(labels.get(state, state))
@@ -1418,6 +1418,13 @@ class MaintenanceDialog(QDialog):
         if state == "current":
             self.hosts_status.setText("Hosts уже актуален — обновление не нужно.")
             self.apply_hosts_button.setEnabled(False)
+        elif maintenance.hosts_mappings_without_block(fetch):
+            self.hosts_status.setText(
+                "Записи из списка уже есть в hosts, но без маркеров Zapret Monitor. "
+                "«Записать в hosts» добавит маркеры и не продублирует строки; "
+                "дополнительные записи тоже будут добавлены."
+            )
+            self.apply_hosts_button.setEnabled(True)
         else:
             self.hosts_status.setText(
                 "Доступно обновление hosts — проверьте список и нажмите "
@@ -3693,9 +3700,25 @@ class MainWindow(QMainWindow):
             if data.get("backup_kept_reason"):
                 lines.append(data["backup_kept_reason"])
         if data.get("network_lists_refreshed"):
-            lines.append("Hosts и IPSet загружены из источников service.bat; блок zapret в системном hosts обновлён.")
+            lines.append(
+                "Hosts и IPSet загружены из источников service.bat; блок zapret "
+                "в системном hosts обновлён и проверен."
+            )
+        else:
+            lines.append(
+                "Системный hosts не менялся: опция «При обновлении zapret "
+                "обновлять hosts и IPSet» выключена."
+            )
+            if data.get("hosts_state") == "missing":
+                lines.append(
+                    "Блока zapret в hosts нет. Откройте «Настройки → Обслуживание "
+                    "→ Hosts» и нажмите «Проверить обновление»."
+                )
         conflicts = data["outcome"].list_conflicts
-        lines.append("Обычные списки объединены с вашими правками; hosts и IPSet обновлены из новой версии.")
+        lines.append(
+            "Обычные списки объединены с вашими правками; файлы hosts и IPSet "
+            "в папке zapret заменены версией из обновления."
+        )
         if conflicts:
             lines.append(f"Требуют решения: {len(conflicts)} списков. Ваша версия сохранена. Откройте «Обзор → Изменения списков…».")
         if not full_check:
