@@ -211,19 +211,13 @@ QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QSplitter::handle { background: @border@; height: 4px; width: 4px; }
 QStatusBar { background: @bg@; color: @muted@; }
-QLabel[tone="success"], QLabel#sub[tone="success"], QLabel#value[tone="success"], QLabel#miniHint[tone="success"] { color: @success@; }
-QLabel[tone="warning"], QLabel#sub[tone="warning"], QLabel#value[tone="warning"], QLabel#miniHint[tone="warning"] { color: @warning@; }
-QLabel[tone="error"], QLabel#sub[tone="error"], QLabel#value[tone="error"], QLabel#miniHint[tone="error"] { color: @error@; }
+QLabel[tone="success"], QLabel#sub[tone="success"], QLabel#value[tone="success"] { color: @success@; }
+QLabel[tone="warning"], QLabel#sub[tone="warning"], QLabel#value[tone="warning"] { color: @warning@; }
+QLabel[tone="error"], QLabel#sub[tone="error"], QLabel#value[tone="error"] { color: @error@; }
 QLabel[tone="muted"], QLabel#sub[tone="muted"] { color: @muted@; }
 QProgressBar[tone="success"]::chunk { background: @success@; }
 QProgressBar[tone="warning"]::chunk { background: @warning@; }
 QProgressBar[tone="error"]::chunk { background: @error@; }
 QProgressBar[tone="muted"]::chunk { background: @stale@; }
 QFrame#notice { background: @info_bg@; border: 1px solid @accent_edge@; border-radius: 8px; }
-QLabel#miniTitle { font-size: 18px; font-weight: 600; }
-QLabel#miniCaption { color: @muted@; font-size: 12px; }
-QLabel#miniValue { color: @heading@; font-size: 18px; font-weight: 600; }
-QLabel#miniHint { color: @muted@; font-size: 12px; }
-QProgressBar#miniBar { min-height: 0; border: none; border-radius: 3px; }
-QProgressBar#miniBar::chunk { border-radius: 3px; }
 """

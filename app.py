@@ -76,7 +76,6 @@ from ui.theme import apply_theme, set_tone, theme_colors
 from ui.delegates import ResultDelegate, SortableItem, StatusDelegate, ThemeItemDelegate
 from ui.components import NoticeBar, close_buttons, fit_window, scroll_page
 from ui.filters import StrategyFilters
-from ui.monitor import MiniMonitorDialog
 from ui.recovery import RecoveryDialog, UsageDialog
 from ui.listmerge import ListChangesDialog
 from ui import state as ui_state
@@ -1661,7 +1660,6 @@ class MainWindow(QMainWindow):
         self._watcher_busy = False
         self._restart_pending = False
         self._watch_expected_running = False
-        self._mini_monitor: MiniMonitorDialog | None = None
 
         self.setWindowTitle(APP_TITLE)
         available = self.screen().availableGeometry()
@@ -1829,11 +1827,6 @@ class MainWindow(QMainWindow):
         more_menu = QMenu(more)
         self.btn_folder = more_menu.addAction("Открыть папку zapret")
         self.btn_folder.triggered.connect(self._open_folder)
-        self.btn_monitor = more_menu.addAction("Мини-монитор ресурсов")
-        self.btn_monitor.setToolTip(
-            "Мини-монитор: процессор, память и диск процесса winws (winws.exe / winws2.exe)"
-        )
-        self.btn_monitor.triggered.connect(self._open_mini_monitor)
         help_action = more_menu.addAction("Как пользоваться…")
         help_action.triggered.connect(self._open_usage)
         more.setMenu(more_menu)
@@ -2250,8 +2243,6 @@ class MainWindow(QMainWindow):
         full_action.triggered.connect(self.full_check)
         folder_action = QAction("Папка zapret", self)
         folder_action.triggered.connect(self._open_folder)
-        monitor_action = QAction("Мини-монитор ресурсов", self)
-        monitor_action.triggered.connect(self._open_mini_monitor)
         settings_action = QAction("Настройки", self)
         settings_action.triggered.connect(self._open_settings)
         shortcut_action = QAction("Создать ярлык на рабочем столе", self)
@@ -2263,7 +2254,6 @@ class MainWindow(QMainWindow):
         menu.addAction(full_action)
         menu.addSeparator()
         menu.addAction(folder_action)
-        menu.addAction(monitor_action)
         menu.addAction(settings_action)
         menu.addAction(shortcut_action)
         menu.addSeparator()
@@ -3066,23 +3056,6 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.warning(self, "Ошибка", str(exc))
 
-    def _open_mini_monitor(self) -> None:
-        dialog = self._mini_monitor
-        if dialog is not None:
-            dialog.show()
-            dialog.raise_()
-            dialog.activateWindow()
-            return
-        dialog = MiniMonitorDialog(self)
-        self._mini_monitor = dialog
-        dialog.destroyed.connect(self._mini_monitor_closed)
-        dialog.show()
-        dialog.raise_()
-        dialog.activateWindow()
-
-    def _mini_monitor_closed(self, *_args) -> None:
-        self._mini_monitor = None
-
     def _create_shortcut(self) -> None:
         try:
             target = winutil.create_desktop_shortcut(self._shortcut_icon_path())
@@ -3179,8 +3152,6 @@ class MainWindow(QMainWindow):
             self._scheduler_timer.stop()
         if self._watch_timer is not None:
             self._watch_timer.stop()
-        if self._mini_monitor is not None:
-            self._mini_monitor.close()
         self._shutdown_worker()
         self._stop_gif()
         self.tray.hide()
@@ -4283,8 +4254,6 @@ class MainWindow(QMainWindow):
             self._scheduler_timer.stop()
         if self._watch_timer is not None:
             self._watch_timer.stop()
-        if self._mini_monitor is not None:
-            self._mini_monitor.close()
         self._shutdown_worker()
         self._stop_gif()
         self.tray.hide()

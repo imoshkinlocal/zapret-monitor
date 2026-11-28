@@ -28,7 +28,6 @@ import app
 from core import config, results
 from ui.theme import COLORS, apply_theme, theme_colors
 from ui import state as ui_state
-from ui import monitor
 
 
 class PreviewWindow(app.MainWindow):
@@ -608,20 +607,11 @@ class InterfaceTests(unittest.TestCase):
     def test_auxiliary_windows_render_in_both_themes(self):
         (self.root / "lists").mkdir()
         (self.root / "lists" / "list-general-user.txt").write_text("example.org\n", encoding="utf-8")
-        stats = types.SimpleNamespace(
-            running=True, pids=[1234], denied=False, measured=True, cpu_percent=2.3,
-            working_set_mb=24.5, private_mb=22, read_bps=1024, write_bps=512,
-            read_total_mb=10, write_total_mb=2, threads=6, handles=40,
-        )
-        with patch.object(monitor.sysmon, "ProcessSampler", create=True) as sampler, \
-             patch.object(monitor.sysmon, "total_ram_mb", return_value=16384, create=True), \
-             patch.object(app.maintenance, "read_extra_hosts", return_value=""), \
+        with patch.object(app.maintenance, "read_extra_hosts", return_value=""), \
              patch.object(app.maintenance, "hosts_state", return_value="current"):
-            sampler.return_value.sample.return_value = stats
             dialogs = [app.ListsDialog(str(self.root), self.window),
                        app.StrategyHelpDialog(str(self.root), self.window),
-                       app.MaintenanceDialog(str(self.root), self.window),
-                       app.MiniMonitorDialog(self.window)]
+                       app.MaintenanceDialog(str(self.root), self.window)]
             maintenance_dialog = dialogs[2]
             maintenance_dialog._diagnostic_report = [("ok", "Служба работает"), ("warn", "Проверить hosts")]
             for mode in ("light", "dark"):
@@ -657,8 +647,7 @@ class InterfaceTests(unittest.TestCase):
                         self.window.grab().save(str(Path(output) / f"{mode}-main-{index}.png"))
             for dialog in dialogs:
                 dialog.close()
-                if not isinstance(dialog, app.MiniMonitorDialog):
-                    dialog.deleteLater()
+                dialog.deleteLater()
 
 
 if __name__ == "__main__":
