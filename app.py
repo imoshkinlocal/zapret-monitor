@@ -254,6 +254,7 @@ class SettingsDialog(QDialog):
         path_label = QLabel("Папка zapret:")
         grid.addWidget(path_label, 0, 0)
         self.path_edit = QLineEdit(self._settings.get("zapret_dir", r"C:\zapret"))
+        self.path_edit.setPlaceholderText(r"C:\zapret — папка с service.bat")
         grid.addWidget(self.path_edit, 0, 1)
         browse = QPushButton("…")
         browse.setFixedWidth(38)
@@ -264,7 +265,9 @@ class SettingsDialog(QDialog):
             path_label,
             self.path_edit,
             text="<b>Папка zapret</b><br>"
-            "Каталог с распакованным zapret: service.bat, bin, utils.<br>"
+            "Путь к уже распакованному zapret — той папке, где лежат "
+            "service.bat, bin и utils (например, C:\\zapret).<br>"
+            "Указывайте корень, а не bin, utils или ZIP.<br>"
             "Отсюда монитор берёт версию, стратегии и запускает тесты.",
         )
 

@@ -626,9 +626,20 @@ class InstallerApp:
         ttk.Button(frame, text="Обзор…", command=self.browse_zapret).grid(
             row=3, column=2, sticky="we", pady=(8, 0)
         )
+        ttk.Label(
+            frame,
+            text=(
+                "Папка, где уже лежит распакованный zapret (рядом service.bat, bin, utils), "
+                "например C:\\zapret.\n"
+                "Не указывайте bin, utils или сам ZIP. Если zapret ещё нет — оставьте "
+                "галочку «Скачать zapret с GitHub»."
+            ),
+            foreground="#555555",
+            justify="left",
+        ).grid(row=4, column=1, columnspan=2, sticky="w", padx=8)
 
         options = ttk.LabelFrame(frame, text="Дополнительно", padding=10)
-        options.grid(row=4, column=0, columnspan=3, sticky="we", pady=(14, 0))
+        options.grid(row=5, column=0, columnspan=3, sticky="we", pady=(14, 0))
         self.with_git = tk.BooleanVar(value=True)
         self.with_shortcut = tk.BooleanVar(value=True)
         self.with_autostart = tk.BooleanVar(value=True)
@@ -659,15 +670,15 @@ class InstallerApp:
         ).grid(row=4, column=0, sticky="w")
 
         self.progress = ttk.Progressbar(frame, mode="determinate", maximum=100)
-        self.progress.grid(row=5, column=0, columnspan=3, sticky="we", pady=(14, 6))
+        self.progress.grid(row=6, column=0, columnspan=3, sticky="we", pady=(14, 6))
         self.log_box = tk.Text(
             frame, height=8, width=76, state="disabled", wrap="word", relief="flat",
             background="#14161a", foreground="#c8d2e6", insertbackground="#c8d2e6",
         )
-        self.log_box.grid(row=6, column=0, columnspan=3, sticky="we")
+        self.log_box.grid(row=7, column=0, columnspan=3, sticky="we")
 
         buttons = ttk.Frame(frame)
-        buttons.grid(row=7, column=0, columnspan=3, sticky="e", pady=(12, 0))
+        buttons.grid(row=8, column=0, columnspan=3, sticky="e", pady=(12, 0))
         self.install_button = ttk.Button(
             buttons, text="Установить", command=self.start_install
         )
