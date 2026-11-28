@@ -112,7 +112,7 @@ GUI-трекер для [Flowseal/zapret-discord-youtube](https://github.com/Flo
    `%LOCALAPPDATA%\Programs\ZapretMonitor`). К zapret эта папка отношения не
    имеет.
 3. Проверьте **Папку zapret** — путь к уже распакованному zapret (см.
-   [ниже](#поле-папка-zapret-что-именно-указать)). Установщик ищет её сам
+   [ниже](#поле-папка-zapret--что-именно-указать)). Установщик ищет её сам
    (`C:\zapret`, `%USERPROFILE%\zapret`, `Program Files`,
    `%LOCALAPPDATA%\Programs`, корни дисков) и подставляет найденный путь.
 4. Отметьте нужные пункты: установить Git, если его нет; создать ярлык на
