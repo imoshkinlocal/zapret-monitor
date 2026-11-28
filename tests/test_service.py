@@ -201,36 +201,33 @@ class UpdateTagBookkeepingTests(unittest.TestCase):
         window.refresh_status = lambda *args, **kwargs: None
         return window
 
-    def test_failed_update_restores_previous_tag(self):
-        window = self._window("2.0.0-rc2")
-        window._tag_before_update = "1.10.4"
+    def test_failed_check_with_installed_files_records_new_tag(self):
+        window = self._window("1.10.4")
         data = {
-            "rolled_back": True,
-            "unchanged": False,
-            "error": "boom",
-            "backup": Path(r"C:\backup.zip"),
+            "error": "Проверка не удалась",
+            "outcome": types.SimpleNamespace(mode="zip", version="2.0.0-rc2", list_conflicts=[]),
+            "info": app.versions.UpdateInfo("1.10.4", "2.0.0-rc2", True),
+        }
+        with patch.object(app.QMessageBox, "warning"), patch.object(
+            app.config, "save_config"
+        ) as save:
+            app.MainWindow._update_finished(window, data)
+        self.assertEqual(window.cfg["installed_release_tag"], "2.0.0-rc2")
+        save.assert_called()
+
+    def test_failed_update_before_install_keeps_previous_tag(self):
+        window = self._window("1.10.4")
+        data = {
+            "error": "Не удалось остановить службу",
+            "outcome": None,
+            "info": app.versions.UpdateInfo("1.10.4", "2.0.0-rc2", True),
         }
         with patch.object(app.QMessageBox, "warning"), patch.object(
             app.config, "save_config"
         ) as save:
             app.MainWindow._update_finished(window, data)
         self.assertEqual(window.cfg["installed_release_tag"], "1.10.4")
-        save.assert_called()
-
-    def test_manual_restore_forgets_tag(self):
-        window = self._window("2.0.0-rc2")
-        for name in ("_refresh_strategy_table", "_restart_watcher", "_restart_timer",
-                     "_refresh_schedule_label"):
-            setattr(window, name, lambda: None)
-        notice = Mock()
-        window.notice = notice
-        with patch.object(app.config, "save_config"):
-            app.MainWindow._recovery_finished(
-                window, {"backup": Path("b.zip"), "safety": Path("s.zip")}
-            )
-        self.assertEqual(window.cfg["installed_release_tag"], "")
-        self.assertIsNone(window.update_info)
-        notice.show_message.assert_called_once()
+        save.assert_not_called()
 
 
 if __name__ == "__main__":

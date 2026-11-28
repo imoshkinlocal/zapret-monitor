@@ -64,7 +64,6 @@ from core import (
     config,
     maintenance,
     listmerge,
-    recovery,
     safeupdate,
     results,
     strategies,
@@ -76,7 +75,7 @@ from ui.theme import apply_theme, set_tone, theme_colors
 from ui.delegates import ResultDelegate, SortableItem, StatusDelegate, ThemeItemDelegate
 from ui.components import NoticeBar, close_buttons, fit_window, scroll_page
 from ui.filters import StrategyFilters
-from ui.recovery import RecoveryDialog, UsageDialog
+from ui.usage import UsageDialog
 from ui.listmerge import ListChangesDialog
 from ui import state as ui_state
 
@@ -446,19 +445,6 @@ class SettingsDialog(QDialog):
         self.refresh_network_lists = QCheckBox("При обновлении zapret обновлять hosts и IPSet (как в service.bat)")
         self.refresh_network_lists.setChecked(bool(self._settings.get("refresh_network_lists", True)))
         update_layout.addWidget(self.refresh_network_lists)
-        self.cleanup_update_backup = QCheckBox("Удалять копию этого обновления после успешных проверок")
-        self.cleanup_update_backup.setChecked(bool(self._settings.get("cleanup_update_backup", True)))
-        update_layout.addWidget(self.cleanup_update_backup)
-        cleanup_hint = QLabel(
-            "Удаление только при ≥85% успешных целей текущей стратегии, успешном запуске службы "
-            "и отсутствии конфликтов списков. Ручные и страховочные копии сохраняются. "
-            "Снимите галочку, если хотите всегда иметь возможность откатить последнее обновление.\n"
-            "Обновление hosts меняет только блок zapret в системном файле; дополнительные записи "
-            "сохраняются. При откате вернётся прежний блок."
-        )
-        cleanup_hint.setObjectName("settingsHint")
-        cleanup_hint.setWordWrap(True)
-        update_layout.addWidget(cleanup_hint)
         self._tip(
             self.full_check_after_update,
             text="<b>Полная проверка после обновления</b><br>"
@@ -466,10 +452,10 @@ class SettingsDialog(QDialog):
             "и предлагается лучшая. Если выключить, текущая стратегия всё равно проверяется.",
         )
         update_hint = QLabel(
-            "Перед установкой всегда сохраняются файлы zapret, настройки и пользовательские списки. "
-            "После установки обязательна проверка. Если она или запуск службы не удались, "
-            "приложение автоматически вернёт прежнюю версию.\n"
-            "Ручное сохранение и возврат доступны на вкладке «Обзор» в блоке резервных копий."
+            "Перед установкой резервная копия не создаётся, автоматического отката нет. "
+            "После установки обязательна проверка. Если она не прошла, новая версия "
+            "останется установленной, а служба будет возвращена в прежнее состояние, "
+            "если это возможно."
         )
         update_hint.setObjectName("settingsHint")
         update_hint.setWordWrap(True)
@@ -765,7 +751,6 @@ class SettingsDialog(QDialog):
         data["auto_update"] = self.auto_update.isChecked()
         data["full_check_after_update"] = self.full_check_after_update.isChecked()
         data["refresh_network_lists"] = self.refresh_network_lists.isChecked()
-        data["cleanup_update_backup"] = self.cleanup_update_backup.isChecked()
         data["confirm_switch"] = self.confirm_switch.isChecked()
         data["minimize_to_tray"] = self.minimize.isChecked()
         data["verify_after_switch"] = self.verify_switch.isChecked()
@@ -1165,9 +1150,7 @@ class MaintenanceDialog(QDialog):
             "any": "пустой файл (все адреса)",
             "missing": "файл не найден",
         }
-        backup = maintenance.ipset_backup_path(self._root)
-        backup_note = " · есть резервная копия" if backup.is_file() else " · резервной копии нет"
-        self.ipset_status.setText(f"Сейчас: {labels.get(status, status)}{backup_note}")
+        self.ipset_status.setText(f"Сейчас: {labels.get(status, status)}")
         radio = self.ipset_radios.get(status)
         if radio is not None:
             radio.setChecked(True)
@@ -1846,38 +1829,23 @@ class MainWindow(QMainWindow):
         warning.setWordWrap(True)
         layout.addWidget(warning)
 
-        recovery_card = QFrame()
-        recovery_card.setObjectName("card")
-        recovery_layout = QVBoxLayout(recovery_card)
-        recovery_layout.setContentsMargins(18, 14, 18, 14)
-        recovery_layout.addWidget(self._section_label("РЕЗЕРВНЫЕ КОПИИ И ВОССТАНОВЛЕНИЕ"))
-        hint = QLabel(
-            "Перед обновлением копия создаётся автоматически. Можно сохранить её и вручную. "
-            "Неудачное обновление откатывается автоматически. После успешных проверок его копия "
-            "может удаляться (настройки → Обновления). Ручные копии сохраняются."
+        lists_card = QFrame()
+        lists_card.setObjectName("card")
+        lists_layout = QVBoxLayout(lists_card)
+        lists_layout.setContentsMargins(18, 14, 18, 14)
+        lists_layout.addWidget(self._section_label("СПИСКИ"))
+        merge_hint = QLabel(
+            "Ваши правки обычных списков сохраняются при объединении. "
+            "Hosts и IPSet обновляются из релиза."
         )
-        hint.setObjectName("sub")
-        hint.setWordWrap(True)
-        recovery_layout.addWidget(hint)
-        recovery_actions = QHBoxLayout()
-        self.btn_backup = QPushButton("Сохранить копию")
-        self.btn_backup.clicked.connect(self.create_recovery_point)
-        self.btn_restore = QPushButton("Восстановить версию…")
-        self.btn_restore.clicked.connect(self.restore_recovery_point)
-        self.btn_backups_folder = QPushButton("Папка копий")
-        self.btn_backups_folder.clicked.connect(self._open_backups_folder)
-        for button in (self.btn_backup, self.btn_restore, self.btn_backups_folder):
-            recovery_actions.addWidget(button)
-        recovery_layout.addLayout(recovery_actions)
+        merge_hint.setObjectName("sub")
+        merge_hint.setWordWrap(True)
+        lists_layout.addWidget(merge_hint)
         self.btn_list_changes = QPushButton("Изменения списков…")
         self.btn_list_changes.setToolTip("Сравнить списки, которые не удалось объединить автоматически")
         self.btn_list_changes.clicked.connect(self.review_list_changes)
-        recovery_layout.addWidget(self.btn_list_changes)
-        merge_hint = QLabel("Ваши правки обычных списков сохраняются при объединении. Hosts и IPSet обновляются из релиза.")
-        merge_hint.setObjectName("sub")
-        merge_hint.setWordWrap(True)
-        recovery_layout.addWidget(merge_hint)
-        layout.addWidget(recovery_card)
+        lists_layout.addWidget(self.btn_list_changes)
+        layout.addWidget(lists_card)
 
         result_card = QFrame()
         result_card.setObjectName("card")
@@ -2107,7 +2075,7 @@ class MainWindow(QMainWindow):
                 item.setForeground(QColor(colors.get(tone, colors["text"])))
 
     def _save_ui_state(self) -> None:
-        if getattr(self, "_recovery_active", False):
+        if getattr(self, "_update_active", False):
             return
         self.cfg["ui_state"] = ui_state.capture(self)
         try:
@@ -2974,8 +2942,6 @@ class MainWindow(QMainWindow):
         self._update_strategy_actions()
         self.btn_strat_reload.setEnabled(not busy)
         self.btn_folder.setEnabled(not busy)
-        self.btn_backup.setEnabled(not busy and self.admin)
-        self.btn_restore.setEnabled(not busy and self.admin)
         self.btn_list_changes.setEnabled(not busy and self.admin)
         if busy:
             self.statusBar().showMessage("Выполняется операция…")
@@ -3031,15 +2997,7 @@ class MainWindow(QMainWindow):
             self.worker.deleteLater()
             self.worker = None
         self._cancellable = False
-        if getattr(self, "_recovery_active", False):
-            self._recovery_active = False
-            self.cfg = config.load_config()
-            self.root = Path(self.cfg["zapret_dir"])
-            self.lbl_path.setText(str(self.root))
-            self._apply_appearance()
-            self._restart_timer()
-            self._restart_watcher()
-            self._refresh_schedule_label()
+        self._update_active = False
         self._set_busy(False)
         self.refresh_status()
         self._refresh_strategy_table()
@@ -3144,8 +3102,8 @@ class MainWindow(QMainWindow):
             self.worker.wait(6000)
 
     def _quit(self) -> None:
-        if getattr(self, "_recovery_active", False):
-            QMessageBox.warning(self, "Дождитесь завершения", "Идёт обновление или восстановление. Дождитесь результата, чтобы не повредить файлы.")
+        if getattr(self, "_update_active", False):
+            QMessageBox.warning(self, "Дождитесь завершения", "Идёт обновление. Дождитесь результата, чтобы не повредить файлы.")
             return
         self._quitting = True
         if hasattr(self, "_scheduler_timer"):
@@ -3344,19 +3302,14 @@ class MainWindow(QMainWindow):
         if not accepted:
             return
         self._save_ui_state()
-        strategy = self.strategy
 
         def work(log, cancel):
-            backup = recovery.create(self.root, strategy=strategy,
-                                     was_running=winutil.service_state() == "RUNNING", kind="manual")
             listmerge.resolve(self.root, rel, use_incoming)
-            return backup
 
         self._start_task("Сохранение решения по списку", work,
-                         lambda backup: self.notice.show_message(
+                         lambda _result: self.notice.show_message(
                              "Решение сохранено",
                              f"{rel}: {'принята версия обновления' if use_incoming else 'оставлена ваша версия'}.\n"
-                             f"Копия: {backup}\n"
                              "Для применения изменённых списков выберите текущую стратегию и нажмите «Сделать текущей». "
                              "Остальные спорные файлы — в «Изменения списков…».", duration=0),
                          cancellable=False)
@@ -3390,80 +3343,6 @@ class MainWindow(QMainWindow):
         self.lbl_operation.setText(text + "\nНе закрывайте приложение до завершения.")
         self.progress.setRange(0, 0)
         self.append_log(f"[monitor] {text}")
-
-    def _open_backups_folder(self) -> None:
-        try:
-            config.ensure_dirs()
-            winutil.open_folder(config.BACKUP_DIR)
-        except OSError as exc:
-            QMessageBox.warning(self, "Папка резервных копий", str(exc))
-
-    def create_recovery_point(self) -> None:
-        if self.worker is not None or getattr(self, "_restart_pending", False) or not self._require_admin():
-            return
-        if not (self.root / "service.bat").is_file():
-            QMessageBox.warning(self, "Выберите папку zapret", "Откройте настройки и выберите папку с service.bat.")
-            return
-        self._save_ui_state()
-        strategy = self.strategy
-
-        def work(log, cancel):
-            return recovery.create(self.root, strategy=strategy,
-                                   was_running=winutil.service_state() == "RUNNING", kind="manual", capture_hosts=True)
-
-        self._start_task("Сохранение резервной копии (служба продолжает работать)", work,
-                         lambda path: self.notice.show_message(
-                             "Резервная копия сохранена",
-                             f"Файлы zapret, настройки и списки сохранены.\n{path}\n"
-                             "Для возврата нажмите «Восстановить версию…».", duration=0),
-                         cancellable=False)
-
-    def restore_recovery_point(self) -> None:
-        if self.worker is not None or getattr(self, "_restart_pending", False) or not self._require_admin():
-            return
-        points = recovery.available(self.root)
-        if not points:
-            self.notice.show_message("Резервных копий пока нет",
-                                     "Нажмите «Сохранить копию». Перед обновлением она создаётся автоматически. "
-                                     "Здесь показываются только копии для выбранной папки zapret.")
-            return
-        dialog = RecoveryDialog(points, self)
-        accepted = dialog.exec() == QDialog.DialogCode.Accepted
-        backup = dialog.selected_backup()
-        dialog.deleteLater()
-        if not accepted:
-            return
-        self._save_ui_state()
-        self._watch_epoch = getattr(self, "_watch_epoch", 0) + 1
-        self._recovery_active = True
-        strategy = self.strategy
-
-        def work(log, cancel):
-            return safeupdate.manual_restore(backup, self.root, strategy=strategy,
-                                             log=log, phase=self.operation_phase.emit)
-
-        self._start_task("Восстановление сохранённой версии", work, self._recovery_finished,
-                         cancellable=False)
-
-    def _recovery_finished(self, data) -> None:
-        self.update_info = None
-        if self.cfg.get("installed_release_tag"):
-            # The restored snapshot may be an older release; the recorded tag
-            # no longer describes the files on disk.
-            self.cfg["installed_release_tag"] = ""
-            config.save_config(self.cfg)
-        self.refresh_status()
-        self._refresh_strategy_table()
-        self._restart_watcher()
-        self._restart_timer()
-        self._refresh_schedule_label()
-        self.notice.show_message(
-            "Версия восстановлена",
-            f"Вернулись файлы, настройки и списки из {data['backup'].name}.\n"
-            f"Страховочная копия: {data['safety']}\n"
-            "Рекомендуем «Быструю проверку». Блок hosts восстановлен, если он входил в копию; "
-            "для старых копий записи hosts можно применить через «Настройки → Обслуживание → Hosts».", duration=0,
-        )
 
     def check_updates(self, silent: bool = False) -> None:
         if self.worker is not None:
@@ -3541,23 +3420,22 @@ class MainWindow(QMainWindow):
                 if info.remote_is_prerelease
                 else "\n"
             )
-            + "1. Сохраним проверенную резервную копию файлов, настроек и списков.\n"
-            "2. Установим новую версию. Обычные списки объединим с вашими правками; "
+            + "1. Остановим службу и установим новую версию. Обычные списки объединим с вашими правками; "
             "hosts и IPSet заменим версиями из обновления (включая режим IPSet). "
             + ("Также загрузим свежие hosts и IPSet, обновим блок zapret в системном hosts.\n"
                if self.cfg.get("refresh_network_lists", True) else "Блок системного hosts не меняется.\n")
             + (
-                "3. Проверим все стратегии (несколько минут).\n"
+                "2. Проверим все стратегии (несколько минут).\n"
                 if self.cfg.get("full_check_after_update", True)
-                else "3. Проверим текущую стратегию.\n"
+                else "2. Проверим текущую стратегию.\n"
             )
-            + "4. Вернём службу в прежнее состояние.\n\n"
-            "При ошибке проверки или запуска автоматически вернём прежнюю версию. "
+            + "3. Вернём службу в прежнее состояние.\n\n"
+            "Резервная копия не создаётся, автоматического отката нет. "
+            "Если проверка не пройдёт, новая версия останется установленной, "
+            "а служба будет возвращена в прежнее состояние, если это возможно. "
             "Во время операции обход DPI будет временно выключен. "
             "Не закрывайте приложение до завершения.\n\n"
-            + ("После успешных проверок (≥85%, служба работает, нет конфликтов) копия этого обновления будет удалена.\n\n"
-               if self.cfg.get("cleanup_update_backup", True) else "Копия останется доступна для ручного отката.\n\n")
-            + "Продолжить?",
+            "Продолжить?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if answer == QMessageBox.StandardButton.Yes:
@@ -3584,12 +3462,10 @@ class MainWindow(QMainWindow):
         if self.worker is not None or getattr(self, "_restart_pending", False) or not self._require_admin():
             return
         old_strategy = self.strategy
-        # Remembered so a failed update can restore the tag it replaced.
-        self._tag_before_update = str(self.cfg.get("installed_release_tag") or "")
         full_check = bool(self.cfg.get("full_check_after_update", True))
         self._save_ui_state()
         self._watch_epoch = getattr(self, "_watch_epoch", 0) + 1
-        self._recovery_active = True
+        self._update_active = True
 
         def work(log, cancel):
             data = safeupdate.update(
@@ -3597,7 +3473,6 @@ class MainWindow(QMainWindow):
                 run_tests=self._run_tests, log=log, cancel=cancel,
                 phase=self.operation_phase.emit,
                 refresh_network_lists=bool(self.cfg.get("refresh_network_lists", True)),
-                cleanup_backup=bool(self.cfg.get("cleanup_update_backup", True)),
             )
             data["info"] = info
             return data
@@ -3610,23 +3485,40 @@ class MainWindow(QMainWindow):
         )
 
     def _update_finished(self, data: dict) -> None:
-        if data.get("rolled_back"):
+        info = data.get("info")
+        outcome = data.get("outcome")
+        error = data.get("error")
+        if error:
             self.update_info = None
-            previous_tag = getattr(self, "_tag_before_update", "")
-            if self.cfg.get("installed_release_tag") != previous_tag:
-                # Files went back to the previous version, so the recorded
-                # release tag no longer describes them; otherwise the update
-                # would never be offered again.
-                self.cfg["installed_release_tag"] = previous_tag
-                config.save_config(self.cfg)
             self._repair_attempted = False
+            if outcome is not None and info is not None:
+                # Files were installed, so remember the new release tag even
+                # though the checks failed; otherwise it would be offered again.
+                self.cfg["notified_version"] = ""
+                release_tag = (info.release.tag if info.release is not None else "") or info.remote
+                if release_tag:
+                    self.cfg["installed_release_tag"] = release_tag
+                self.cfg["last_update_iso"] = datetime.now().isoformat(timespec="seconds")
+                config.save_config(self.cfg)
             self.refresh_status()
+            if outcome is None:
+                text = (
+                    "Обновление не завершено. Новая версия могла установиться частично.\n"
+                    f"\nПричина: {error}\n"
+                    "Проверьте версию и состояние службы на вкладке «Обзор»."
+                )
+            else:
+                text = (
+                    "Новая версия установлена, но проверка не прошла.\n"
+                    f"\nПричина: {error}\n"
+                    "Резервная копия не создавалась, поэтому прежняя версия не возвращается. "
+                    "Служба возвращена в прежнее состояние, если это удалось. "
+                    "Проверьте доступность сайтов или выберите другую стратегию."
+                )
             QMessageBox.warning(
-                self, "Обновление не установлено",
-                ("Файлы не изменены.\n" if data.get("unchanged") else
-                 "Прежняя версия, настройки, списки и состояние службы восстановлены.\n")
-                + f"\nПричина: {data['error']}\n\nКопия: {data['backup']}\n"
-                "Подробности — на вкладке «История и журнал».",
+                self,
+                "Обновление не проверено" if outcome is not None else "Обновление не выполнено",
+                text,
             )
             return
         info = data["info"]
@@ -3664,12 +3556,6 @@ class MainWindow(QMainWindow):
             f"Способ: {'git' if data['outcome'].mode == 'git' else 'ZIP'}",
             "Проверка доступности выполнена. Прежнее состояние службы возвращено.",
         ]
-        if data.get("backup_deleted"):
-            lines.append("Копия этого обновления удалена после успешных проверок. Ручные копии сохранены.")
-        else:
-            lines.extend([f"Резервная копия: {data['outcome'].backup}", "Для возврата: «Обзор → Восстановить версию…»."])
-            if data.get("backup_kept_reason"):
-                lines.append(data["backup_kept_reason"])
         if data.get("network_lists_refreshed"):
             lines.append(
                 "Hosts и IPSet загружены из источников service.bat; блок zapret "
@@ -4229,9 +4115,9 @@ class MainWindow(QMainWindow):
         self.check_updates(silent=True)
 
     def closeEvent(self, event) -> None:
-        if getattr(self, "_recovery_active", False):
+        if getattr(self, "_update_active", False):
             event.ignore()
-            QMessageBox.warning(self, "Дождитесь завершения", "Идёт обновление или восстановление. Не закрывайте приложение до результата.")
+            QMessageBox.warning(self, "Дождитесь завершения", "Идёт обновление. Не закрывайте приложение до результата.")
             return
         self._save_ui_state()
         if (

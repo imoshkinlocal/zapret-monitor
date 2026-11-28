@@ -13,7 +13,6 @@ APP_NAME = "ZapretMonitor"
 # Local application data, not the zapret folder: survives updates and re-installs.
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / APP_NAME
 ASSETS_DIR = DATA_DIR / "assets"
-BACKUP_DIR = DATA_DIR / "backups"
 LOG_DIR = DATA_DIR / "logs"
 CONFIG_FILE = DATA_DIR / "config.json"
 HISTORY_FILE = DATA_DIR / "history.json"
@@ -32,7 +31,6 @@ DEFAULTS: dict[str, Any] = {
     "auto_update": True,
     "full_check_after_update": True,
     "refresh_network_lists": True,
-    "cleanup_update_backup": True,
     "confirm_switch": True,
     "minimize_to_tray": True,
     "verify_after_switch": False,
@@ -62,7 +60,7 @@ DEFAULTS: dict[str, Any] = {
 
 
 def ensure_dirs() -> None:
-    for directory in (DATA_DIR, ASSETS_DIR, BACKUP_DIR, LOG_DIR):
+    for directory in (DATA_DIR, ASSETS_DIR, LOG_DIR):
         directory.mkdir(parents=True, exist_ok=True)
 
 

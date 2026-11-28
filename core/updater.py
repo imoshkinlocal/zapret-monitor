@@ -11,11 +11,10 @@ import urllib.request
 import zipfile
 import stat
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 
 from . import winutil, listmerge
-from .config import BACKUP_DIR, DATA_DIR, ensure_dirs
+from .config import DATA_DIR
 from .testrunner import HEADLESS_NAME
 from .versions import (
     REPO_URL,
@@ -51,7 +50,6 @@ class UpdaterError(RuntimeError):
 @dataclass
 class UpdateOutcome:
     mode: str
-    backup: Path
     version: str
     list_conflicts: list[str] = field(default_factory=list)
     list_hashes: dict[str, str | None] = field(default_factory=dict)
@@ -125,45 +123,6 @@ def _prune_stale(root: Path, keep: set[str], log) -> int:
         log(f"[monitor] Удалён устаревший файл {rel}")
         removed += 1
     return removed
-
-
-def make_backup(root: str | Path) -> Path:
-    root = Path(root)
-    ensure_dirs()
-    version = "unknown"
-    try:
-        version = local_version(root)
-    except VersionError:
-        pass
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    destination = BACKUP_DIR / f"zapret-{version}-{stamp}.zip"
-    with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for path in root.rglob("*"):
-            if not path.is_file():
-                continue
-            rel = _relative(root, path)
-            if rel.startswith(".git/"):
-                continue
-            if rel.startswith("utils/test results/"):
-                continue
-            if rel.endswith(".log"):
-                continue
-            archive.write(path, rel)
-    return destination
-
-
-def restore_backup(backup: Path, root: str | Path, log=None) -> None:
-    root = Path(root)
-    if log:
-        log(f"[monitor] Восстанавливаю файлы из бэкапа {backup.name}...")
-    with zipfile.ZipFile(backup, "r") as archive:
-        safe_members = []
-        for member in archive.infolist():
-            name = member.filename
-            if name.startswith("/") or ".." in Path(name).parts:
-                continue
-            safe_members.append(member)
-        archive.extractall(root, members=safe_members)
 
 
 def find_git() -> str | None:
@@ -352,11 +311,11 @@ def _find_payload_root(folder: Path) -> Path:
 
 def _extract_zip(archive, destination):
     """Reject Windows and POSIX traversal and links before extracting anything."""
-    from .recovery import _safe_name
+    from .paths import safe_name
     seen = set()
     for info in archive.infolist():
         name = info.filename.rstrip("/")
-        if not _safe_name(name) or stat.S_ISLNK(info.external_attr >> 16):
+        if not safe_name(name) or stat.S_ISLNK(info.external_attr >> 16):
             raise UpdaterError(f"Небезопасный путь в скачанном архиве: {info.filename}")
         if name.casefold() in seen:
             raise UpdaterError(f"Повторяющийся путь в архиве: {name}")
@@ -463,13 +422,9 @@ def update_files(
     prefer_git: bool = True,
     log,
     progress=None,
-    backup: Path | None = None,
-    restore_on_error: bool = True,
 ) -> UpdateOutcome:
     root = Path(zapret_dir)
     lists = listmerge.ListMerge(root)
-    backup = backup or make_backup(root)
-    log(f"[monitor] Бэкап: {backup}")
 
     try:
         previous_version = local_version(root)
@@ -490,7 +445,7 @@ def update_files(
                 try:
                     git_update(root, target, log, progress, lists=lists)
                     _verify_version(root, target, previous_version, log)
-                    return UpdateOutcome("git", backup, target, lists.report, lists.expected)
+                    return UpdateOutcome("git", target, lists.report, lists.expected)
                 except Exception as exc:
                     errors.append(f"git: {exc}")
                     log(f"[WARN] git-обновление не удалось: {exc}")
@@ -501,16 +456,10 @@ def update_files(
         try:
             zip_update(root, target, log, progress, lists=lists)
             _verify_version(root, target, previous_version, log)
-            return UpdateOutcome("zip", backup, target, lists.report, lists.expected)
+            return UpdateOutcome("zip", target, lists.report, lists.expected)
         except Exception as exc:
             errors.append(f"zip: {exc}")
             log(f"[ERROR] ZIP-обновление не удалось: {exc}")
-
-        if restore_on_error:
-            try:
-                restore_backup(backup, root, log)
-            except Exception as exc:
-                log(f"[ERROR] Не удалось восстановить бэкап: {exc}")
 
         raise UpdaterError("Не удалось обновить zapret. " + " | ".join(errors))
     finally:

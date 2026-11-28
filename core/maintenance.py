@@ -126,7 +126,7 @@ def set_ipset_mode(root: str | Path, mode: str) -> None:
             return
         if not backup.is_file():
             raise MaintenanceError(
-                "Нет резервной копии ipset-all.txt — сначала обновите список."
+                "Нет сохранённого списка ipset-all.txt — сначала обновите список."
             )
         path.unlink(missing_ok=True)
         backup.replace(path)

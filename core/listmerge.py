@@ -35,16 +35,16 @@ def load(root):
         state = json.loads(path.read_text(encoding="utf-8"))
         if state.get("version") != 1 or not isinstance(state.get("files"), dict):
             raise ValueError("неизвестный формат")
-        from .recovery import _safe_name
+        from .paths import safe_name
         for rel, entry in state["files"].items():
-            if not _safe_name(rel) or not is_list(rel) or not isinstance(entry, dict):
+            if not safe_name(rel) or not is_list(rel) or not isinstance(entry, dict):
                 raise ValueError("неверный путь списка")
             decode(entry["base"])
             if "pending" in entry:
                 decode(entry["pending"])
         return state
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise RuntimeError(f"Повреждена история объединения списков: {path}. Восстановите резервную копию.") from exc
+        raise RuntimeError(f"Повреждена история объединения списков: {path}. Удалите этот файл, чтобы начать объединение заново.") from exc
 
 
 def save(root, state):

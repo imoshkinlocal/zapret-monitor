@@ -238,53 +238,60 @@ class InterfaceTests(unittest.TestCase):
         self.window._update_strategy_actions()
         self.assertFalse(self.window.btn_strat_disable.isEnabled())
 
-    def test_recovery_controls_and_guidance(self):
+    def test_guidance_and_busy_controls(self):
         self.window._update_guidance()
         self.assertIn("Быстрая проверка", self.window.lbl_next_step.text())
         self.window.strategy = ""
         self.window._update_guidance()
         self.assertIn("Первый запуск", self.window.lbl_next_step.text())
         self.window._set_busy(True)
-        self.assertFalse(self.window.btn_backup.isEnabled())
-        self.assertFalse(self.window.btn_restore.isEnabled())
+        self.assertFalse(self.window.btn_list_changes.isEnabled())
         self.window._set_busy(False)
         self.window.admin = False
         self.window._set_busy(False)
-        self.assertFalse(self.window.btn_restore.isEnabled())
+        self.assertFalse(self.window.btn_list_changes.isEnabled())
 
-    def test_recovery_failure_is_not_reported_as_success(self):
+    def test_update_error_is_not_reported_as_success(self):
         with patch.object(QMessageBox, "warning") as warning, \
              patch.object(self.window, "refresh_status"), \
              patch.object(config, "save_config") as save:
             self.window._update_finished({
-                "rolled_back": True, "error": "Проверка не удалась",
-                "backup": Path("recovery-test.zip"),
+                "error": "Проверка не удалась",
+                "outcome": types.SimpleNamespace(mode="zip", version="v2", list_conflicts=[]),
+                "info": app.versions.UpdateInfo("v1", "v2", True),
             })
         warning.assert_called_once()
-        self.assertIn("восстановлены", warning.call_args.args[2])
-        save.assert_not_called()
+        text = warning.call_args.args[2]
+        self.assertIn("Новая версия установлена", text)
+        self.assertIn("не прошла", text)
+        self.assertNotIn("Копия", text)
+        save.assert_called()
 
-    def test_recovery_dialogs_render_in_both_themes(self):
-        points = [(Path("recovery-test.zip"), {
-            "created": "2026-11-12T12:00:00", "version": "v1.0", "kind": "update",
-            "root": str(self.root), "strategy": self.names[0], "was_running": True,
-        })]
+    def test_update_not_started_is_reported_without_backup_hint(self):
+        with patch.object(QMessageBox, "warning") as warning, \
+             patch.object(self.window, "refresh_status"):
+            self.window._update_finished({
+                "error": "Не удалось остановить службу",
+                "outcome": None,
+                "info": app.versions.UpdateInfo("v1", "v2", True),
+            })
+        text = warning.call_args.args[2]
+        self.assertIn("не завершено", text)
+        self.assertNotIn("Копия", text)
+
+    def test_usage_dialog_renders_in_both_themes(self):
         for mode in ("dark", "light"):
             apply_theme(self.qt, mode)
-            for name, dialog in (("recovery", app.RecoveryDialog(points, self.window)),
-                                 ("usage", app.UsageDialog(self.window))):
-                dialog.show()
-                self.qt.processEvents()
-                self.assertFalse(dialog.grab().isNull())
-                output = os.environ.get("ZAPRET_UI_SCREENSHOTS")
-                if output:
-                    Path(output).mkdir(parents=True, exist_ok=True)
-                    dialog.grab().save(str(Path(output) / f"{mode}-{name}.png"))
-                if name == "recovery":
-                    self.assertEqual(dialog.selected_backup(), points[0][0])
-                    self.assertIn("будет запущена", dialog.details.text())
-                dialog.close()
-                dialog.deleteLater()
+            dialog = app.UsageDialog(self.window)
+            dialog.show()
+            self.qt.processEvents()
+            self.assertFalse(dialog.grab().isNull())
+            output = os.environ.get("ZAPRET_UI_SCREENSHOTS")
+            if output:
+                Path(output).mkdir(parents=True, exist_ok=True)
+                dialog.grab().save(str(Path(output) / f"{mode}-usage.png"))
+            dialog.close()
+            dialog.deleteLater()
 
     def test_list_changes_dialog_shows_diff_without_changing_files(self):
         folder = self.root / "lists"
@@ -316,45 +323,43 @@ class InterfaceTests(unittest.TestCase):
              patch.object(self.window, "_start_task") as task:
             self.window.start_update(app.versions.UpdateInfo("v1", "v2", True))
         self.assertFalse(task.call_args.kwargs["cancellable"])
-        with patch.object(app.safeupdate, "update", return_value={"rolled_back": True}) as update:
+        with patch.object(app.safeupdate, "update", return_value={}) as update:
             data = task.call_args.args[1](lambda text: None, None)
         self.assertEqual(data["info"].remote, "v2")
         self.assertFalse(update.call_args.kwargs["full_check"])
         self.assertTrue(update.call_args.kwargs["refresh_network_lists"])
-        self.assertTrue(update.call_args.kwargs["cleanup_backup"])
         self.assertEqual(update.call_args.kwargs["run_tests"], self.window._run_tests)
-        self.window._recovery_active = False
+        self.assertNotIn("cleanup_backup", update.call_args.kwargs)
+        self.window._update_active = False
 
     def test_update_options_round_trip(self):
         dialog = app.SettingsDialog(dict(config.DEFAULTS), self.window)
         self.addCleanup(dialog.deleteLater)
         self.assertTrue(dialog.refresh_network_lists.isChecked())
-        self.assertTrue(dialog.cleanup_update_backup.isChecked())
         dialog.refresh_network_lists.setChecked(False)
-        dialog.cleanup_update_backup.setChecked(False)
         data = dialog.result_settings()
         self.assertFalse(data["refresh_network_lists"])
-        self.assertFalse(data["cleanup_update_backup"])
+        self.assertNotIn("cleanup_update_backup", data)
         dialog.reject()
 
-    def test_success_notice_does_not_offer_deleted_backup(self):
+    def test_success_notice_has_no_backup_mentions(self):
         result = results.TestResult(Path("fixture.txt"), best=self.names[0],
                                     scores={self.names[0]: results.StrategyScore(ok=10)})
         data = {
             "info": app.versions.UpdateInfo("v1", "v2", True),
             "run": types.SimpleNamespace(result=result), "full_check": False,
             "old_strategy": self.names[0], "old_exists": True, "was_running": True,
-            "backup_deleted": True, "network_lists_refreshed": True,
-            "outcome": types.SimpleNamespace(mode="zip", backup=Path("deleted-copy.zip"), list_conflicts=[]),
+            "network_lists_refreshed": True,
+            "outcome": types.SimpleNamespace(mode="zip", version="v2", list_conflicts=[]),
         }
         with patch.object(config, "save_config"), patch.object(self.window, "refresh_status"), \
              patch.object(self.window, "_record"), patch.object(self.window, "_maybe_switch"):
             self.window._update_finished(data)
         text = self.window.notice.text.text()
-        self.assertIn("копии сохранены", text)
-        self.assertIn("удалена", text)
-        self.assertNotIn("deleted-copy.zip", text)
-        self.assertNotIn("Для возврата", text)
+        self.assertIn("Проверка доступности выполнена", text)
+        self.assertNotIn("Резервная", text)
+        self.assertNotIn("Восстановить", text)
+        self.assertNotIn("копи", text.lower())
 
     def test_update_report_does_not_claim_hosts_when_option_is_off(self):
         result = results.TestResult(Path("fixture.txt"), best=self.names[0],
@@ -363,9 +368,9 @@ class InterfaceTests(unittest.TestCase):
             "info": app.versions.UpdateInfo("v1", "v2", True),
             "run": types.SimpleNamespace(result=result), "full_check": False,
             "old_strategy": self.names[0], "old_exists": True, "was_running": True,
-            "backup_deleted": True, "network_lists_refreshed": False,
+            "network_lists_refreshed": False,
             "hosts_state": "missing",
-            "outcome": types.SimpleNamespace(mode="zip", backup=Path("copy.zip"), list_conflicts=[]),
+            "outcome": types.SimpleNamespace(mode="zip", version="v2", list_conflicts=[]),
         }
         with patch.object(config, "save_config"), patch.object(self.window, "refresh_status"), \
              patch.object(self.window, "_record"), patch.object(self.window, "_maybe_switch"):

@@ -178,7 +178,7 @@ class UpdateListsTests(unittest.TestCase):
              patch.object(updater, "zip_update", side_effect=zip_update), \
              patch.object(updater, "_verify_version"), \
              patch.object(updater.winutil, "stop_driver", return_value=False):
-            outcome = updater.update_files(self.root, "v2", backup=self.root / "fixture.zip", log=Mock())
+            outcome = updater.update_files(self.root, "v2", log=Mock())
         self.assertEqual(self.path.read_bytes(), b"a\nb\nlocal\nremote\n")
         self.assertEqual(outcome.mode, "zip")
         listmerge.verify(self.root, outcome.list_hashes)
