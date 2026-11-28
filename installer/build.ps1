@@ -20,6 +20,9 @@ Copy-Item 'dist\ZapretMonitor\*' 'installer\payload\' -Recurse -Force
 # Keep assets next to the exe too: shortcuts and the uninstaller use this path.
 Copy-Item 'assets' 'dist\ZapretMonitor\assets' -Recurse -Force
 Copy-Item 'assets' 'installer\payload\assets' -Recurse -Force
+# MIT requires the notice to accompany distributed copies of the application.
+Copy-Item 'LICENSE' 'dist\ZapretMonitor\LICENSE' -Force
+Copy-Item 'LICENSE' 'installer\payload\LICENSE' -Force
 
 Write-Host '=== 2/2: building ZapretMonitorSetup.exe (onefile) ==='
 & $python -m PyInstaller --noconfirm --clean --onefile --windowed --uac-admin `
