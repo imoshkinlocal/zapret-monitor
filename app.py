@@ -2219,7 +2219,7 @@ class MainWindow(QMainWindow):
         shortcut_action = QAction("Создать ярлык на рабочем столе", self)
         shortcut_action.triggered.connect(self._create_shortcut)
         quit_action = QAction("Выход", self)
-        quit_action.triggered.connect(self._quit)
+        quit_action.triggered.connect(self._quit_from_tray)
         menu.addAction(show_action)
         menu.addAction(quick_action)
         menu.addAction(full_action)
@@ -3135,6 +3135,75 @@ class MainWindow(QMainWindow):
         self._stop_gif()
         self.tray.hide()
         QApplication.quit()
+
+    def _quit_from_tray(self) -> None:
+        """Exit from the tray menu: confirm and stop the zapret service."""
+        if getattr(self, "_update_active", False):
+            QMessageBox.warning(self, "Дождитесь завершения", "Идёт обновление. Дождитесь результата, чтобы не повредить файлы.")
+            self._show_window()
+            return
+        running = winutil.service_state() == "RUNNING"
+        self._show_window()
+        if running:
+            text = (
+                "Вы уверены, что хотите выйти из Zapret Monitor?\n\n"
+                "Активная служба zapret будет остановлена: обход DPI отключится, "
+                "пока вы не запустите службу снова."
+            )
+        else:
+            text = (
+                "Вы уверены, что хотите выйти из Zapret Monitor?\n\n"
+                "Служба zapret сейчас не запущена."
+            )
+        answer = QMessageBox.question(
+            self,
+            "Выход из Zapret Monitor",
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if running and not self._stop_service_for_exit():
+            return
+        self._quit()
+
+    def _stop_service_for_exit(self) -> bool:
+        """Stop zapret before exiting; keep the app open if that fails."""
+        if not self.admin:
+            QMessageBox.warning(
+                self,
+                "Служба не остановлена",
+                "Чтобы остановить службу zapret при выходе, запустите приложение "
+                "от имени администратора.\n\nВыход отменён.",
+            )
+            return False
+        self.append_log("[monitor] Останавливаю службу zapret перед выходом…")
+        self.statusBar().showMessage("Останавливаю службу zapret…")
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        error = ""
+        try:
+            ok = winutil.stop_service()
+        except Exception as exc:  # noqa: BLE001
+            ok = False
+            error = str(exc)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not ok:
+            reason = error or "служба не перешла в состояние «остановлена»"
+            self.append_log(f"[ERROR] Не удалось остановить службу перед выходом: {reason}")
+            QMessageBox.warning(
+                self,
+                "Служба не остановлена",
+                f"Не удалось остановить службу zapret: {reason}\n\n"
+                "Приложение осталось запущенным. Остановите службу вручную "
+                "или повторите выход.",
+            )
+            self.statusBar().showMessage("Готово")
+            return False
+        self.service_state = "STOPPED"
+        self.append_log("[monitor] Служба zapret остановлена при выходе.")
+        return True
 
     def _notify(self, title: str, message: str, warning: bool = False) -> None:
         if self.tray.isVisible():

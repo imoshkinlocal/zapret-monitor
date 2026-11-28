@@ -268,6 +268,55 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(self.window.lbl_version.text(), "2.0.0-rc2")
         self.assertNotIn("1.10.4", self.window.lbl_version.text())
 
+    def test_tray_exit_asks_and_stops_running_service(self):
+        with patch.object(
+            QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
+        ) as ask, patch.object(
+            app.winutil, "service_state", return_value="RUNNING"
+        ), patch.object(
+            app.winutil, "stop_service", return_value=True
+        ) as stop, patch.object(
+            self.window, "_show_window"
+        ), patch.object(
+            self.window, "_quit"
+        ) as quit_app:
+            self.window._quit_from_tray()
+        ask.assert_called_once()
+        stop.assert_called_once()
+        quit_app.assert_called_once()
+
+    def test_tray_exit_cancel_keeps_app_and_service(self):
+        with patch.object(
+            QMessageBox, "question", return_value=QMessageBox.StandardButton.No
+        ), patch.object(
+            app.winutil, "service_state", return_value="RUNNING"
+        ), patch.object(
+            app.winutil, "stop_service"
+        ) as stop, patch.object(
+            self.window, "_show_window"
+        ), patch.object(
+            self.window, "_quit"
+        ) as quit_app:
+            self.window._quit_from_tray()
+        stop.assert_not_called()
+        quit_app.assert_not_called()
+
+    def test_tray_exit_failed_stop_keeps_app_open(self):
+        with patch.object(
+            QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
+        ), patch.object(QMessageBox, "warning") as warning, patch.object(
+            app.winutil, "service_state", return_value="RUNNING"
+        ), patch.object(
+            app.winutil, "stop_service", return_value=False
+        ), patch.object(
+            self.window, "_show_window"
+        ), patch.object(
+            self.window, "_quit"
+        ) as quit_app:
+            self.window._quit_from_tray()
+        warning.assert_called_once()
+        quit_app.assert_not_called()
+
     def test_update_error_is_not_reported_as_success(self):
         with patch.object(QMessageBox, "warning") as warning, \
              patch.object(self.window, "refresh_status"), \
