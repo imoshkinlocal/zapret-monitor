@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Вопросы по zapret
+    url: https://github.com/Flowseal/zapret-discord-youtube
+    about: Ошибки самого zapret и его стратегий относятся к upstream-проекту.

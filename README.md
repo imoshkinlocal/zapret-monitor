@@ -1,8 +1,27 @@
 # Zapret Monitor
 
+[![CI](https://github.com/imoshkinlocal/zapret-monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/imoshkinlocal/zapret-monitor/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/imoshkinlocal/zapret-monitor?label=release)](https://github.com/imoshkinlocal/zapret-monitor/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Windows 10/11](https://img.shields.io/badge/windows-10%20%7C%2011-0078d4)](https://github.com/imoshkinlocal/zapret-monitor/releases/latest)
+
+Windows app for [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube).
+It shows the installed zapret version, the `zapret` service state and the results
+of strategy checks, and it can switch the service to another strategy.
+
+The interface is in Russian. The installer bundles Python and PySide6, so the
+target PC needs nothing else. Download `ZapretMonitorSetup.exe` from
+[Releases](https://github.com/imoshkinlocal/zapret-monitor/releases/latest).
+
 GUI для [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube).
 Показывает версию zapret, состояние службы `zapret` и результаты проверок
 стратегий, помогает переключить службу на выбранную.
+
+## Скриншоты
+
+![Обзор](docs/screenshots/overview.png)
+
+![Стратегии](docs/screenshots/strategies.png)
 
 ## Скачать и установить
 
@@ -167,13 +186,18 @@ powershell -ExecutionPolicy Bypass -File installer\build.ps1
 Скрипт собирает `dist\ZapretMonitor\ZapretMonitor.exe` (portable onedir) и
 упаковывает его в `dist\ZapretMonitorSetup.exe`.
 
-Установщик не подписан, поэтому SmartScreen может предупредить: «Подробнее» →
-«Выполнить всё равно».
+Если сертификат не задан, установщик остаётся без подписи, поэтому SmartScreen
+может предупредить: «Подробнее» → «Выполнить всё равно».
+
+Подпись можно включить при сборке. Задайте `ZAPRET_SIGN_PFX` (путь к PFX) и
+`ZAPRET_SIGN_PASSWORD`, тогда `installer\build.ps1` вызовет
+`tools\sign.ps1` и подпишет установщик через `signtool`. Без сертификата файл
+остаётся без подписи. SHA-256 публикуется в `SHA256.txt` рядом с установщиком.
 
 ### Проверка антивирусами
 
-Установщик собран PyInstaller в один самораспаковывающийся EXE и не подписан.
-Эвристики иногда принимают такие файлы за троян. Например, Kaspersky на Jotti
+Установщик собран PyInstaller в один самораспаковывающийся EXE. Если сертификат
+не задан, подписи нет. Эвристики иногда принимают такие файлы за троян. Например, Kaspersky на Jotti
 помечает установщик как `HEUR:Trojan.Win32.Generic` (эвристика, не сигнатура
 конкретного вируса), остальные движки показывают чисто. Это ложное срабатывание
 на упаковщик, а не признак заражения. Хеш файла можно проверить по SHA-256:
@@ -273,9 +297,10 @@ powershell -ExecutionPolicy Bypass -File .\create_shortcut.ps1
 После запуска иконка появляется в области уведомлений рядом с часами. Windows 11
 по умолчанию прячет новые иконки в переполнение «^»; её можно перетащить на
 панель задач. Клик по иконке открывает окно. В меню есть быстрая и полная
-проверка, открытие папки, настройки и выход. При выходе через меню значка
-приложение просит подтверждение и останавливает службу zapret; закрытие окна
-службу не останавливает.
+проверка, запуск, остановка и перезапуск службы, открытие папки, настройки,
+обновление монитора, журнал и выход. Действия со службой спрашивают
+подтверждение. При выходе через меню значка приложение просит подтверждение и
+останавливает службу zapret; закрытие окна службу не останавливает.
 
 ## Как это работает
 
@@ -370,6 +395,36 @@ Hosts и IPSet обрабатываются иначе. Файлы с `hosts` и
 Дополнительные записи `hosts-extra.txt` сохраняются и добавляются к свежим
 записям.
 
+## Обновление Zapret Monitor
+
+Монитор проверяет собственные релизы на GitHub. Через несколько секунд после
+запуска и при выборе «Ещё… → Обновление Zapret Monitor…» он сравнивает
+`core.__version__` с последним тегом. Если версия новее, появляется уведомление
+и окно с выбором:
+
+- «Скачать и установить» скачивает `ZapretMonitorSetup.exe`, проверяет SHA-256,
+  если GitHub отдал digest, и запускает установщик после выхода приложения.
+  Служба zapret при этом продолжает работать.
+- «Страница релиза» открывает GitHub в браузере.
+- «Позже» закрывает окно. Напоминание появится для следующей версии.
+
+Автоматической установки без подтверждения нет. Обновление zapret и обновление
+монитора не связаны: первое меняет файлы в папке zapret, второе заменяет
+приложение в папке установки.
+
+## Журнал и диагностика
+
+Приложение пишет журнал в
+`%LOCALAPPDATA%\ZapretMonitor\logs\app.log`. Файл ротируется: до пяти частей по
+2 МБ. Туда попадают запуск, ошибки операций и необработанные исключения
+основного потока и фоновых потоков. Окно с ошибкой показывает путь к журналу.
+
+«Ещё… → Открыть журнал» открывает файл в блокноте. «Скопировать диагностику»
+кладёт в буфер обмена версию монитора, версию Windows и Python, папку zapret,
+установленную версию и стратегию, состояние службы, тему и последние 80 строк
+журнала. Эти же пункты есть в меню трея. Перед публикацией диагностики
+проверьте, нет ли в ней личных путей.
+
 ## Ограничения
 
 - Тест занимает минуты, и на это время обход DPI отключён.
@@ -442,6 +497,44 @@ Windows-приложением. Переменная окружения `ZAPRET_
 нужно в финале проверить на Windows. После изменений исходников EXE придётся
 пересобрать.
 
+Отдельно проверяются установщик и модуль обновлений:
+
+```bat
+python -m unittest tests.test_installer tests.test_appupdate -v
+```
+
+Эти тесты не пишут в настоящий реестр, не создают ярлыки и не обращаются к
+GitHub. Реестр, `subprocess` и сеть заменены заглушками.
+
+## Разработка и релизы
+
+GitHub Actions запускает два workflow:
+
+- `CI` на каждый push в `main` и pull request: тесты, затем сборка установщика.
+- `Release` по тегу `v*`: тесты, проверка совпадения тега с `__version__` в
+  `core/__init__.py`, сборка, необязательная подпись, `SHA256.txt` и публикация
+  релиза.
+
+Локальная сборка:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File installer\build.ps1
+```
+
+Скрипт собирает `dist\ZapretMonitor` и `dist\ZapretMonitorSetup.exe`, пишет
+`dist\SHA256.txt`, а при заданных `ZAPRET_SIGN_PFX` и `ZAPRET_SIGN_PASSWORD`
+подписывает установщик. Полный цикл с тестами:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\release.ps1 -Version 1.1.0
+```
+
+Секреты для подписи в GitHub: `WINDOWS_CERTIFICATE_BASE64` (PFX в base64) и
+`WINDOWS_CERTIFICATE_PASSWORD`. Пока сертификата нет, workflow публикует
+неподписанный установщик и пишет об этом в логе. Порядок сообщений об
+уязвимостях описан в [SECURITY.md](SECURITY.md), изменения по версиям в
+[CHANGELOG.md](CHANGELOG.md).
+
 ## Лицензия
 
 Проект распространяется по лицензии MIT. Copyright (c) 2026 imoshkinlocal.
@@ -451,7 +544,18 @@ Windows-приложением. Переменная окружения `ZAPRET_
 
 ```
 LICENSE                лицензия MIT
-app.py                 GUI (PySide6), обзор, стратегии, история и журнал
+CHANGELOG.md           изменения по версиям
+SECURITY.md            порядок сообщений об уязвимостях
+app.py                 точка входа, реэкспорт окон и диалогов
+ui/main_window.py      главное окно, трей, проверки и обновления
+ui/settings_dialog.py  настройки
+ui/maintenance_dialog.py обслуживание: списки, IPSet, hosts, фильтры, диагностика
+ui/lists_dialog.py     редактор списков
+ui/strategy_help.py    справка по стратегиям
+ui/worker.py           фоновый исполнитель операций
+ui/constants.py        название, цвета и пути к ресурсам
+ui/timeutil.py         даты и расписание
+ui/icons.py            иконки и конвертация изображений
 ui/theme.py            темы, семантические цвета, палитра и системное оформление
 ui/delegates.py        отрисовка результатов и меток, числовая сортировка
 ui/components.py       общие панели, прокрутка, кнопки и сообщения
@@ -459,19 +563,25 @@ ui/filters.py          поиск и фильтры стратегий
 ui/state.py            сохранение и восстановление расположения интерфейса
 ui/usage.py            инструкция пользователя
 ui/listmerge.py        сравнение и подтверждение спорных изменений списков
-tests/test_ui.py       изолированные регрессионные тесты интерфейса
+tests/                 регрессионные тесты интерфейса, установщика и обновлений
+docs/screenshots/      снимки интерфейса для README
+.github/workflows/     CI и автоматический релиз
 run.bat                запуск без консольного окна
 create_shortcut.ps1    иконка + ярлык на рабочем столе (для запуска из исходников)
 assets/app.ico         иконка приложения по умолчанию
 assets/gzpad.gif       анимация в шапке по умолчанию
 tools/make_icon.py     генерация нейтральной иконки (tools/make_icon.py --preview)
+tools/sign.ps1         подпись установщика через signtool
+tools/release.ps1      тесты, сборка, подпись и SHA-256 для релиза
 installer/installer.py GUI-установщик (tkinter), собирается в EXE
 installer/build.ps1    сборка portable-приложения и установщика
 core/config.py         настройки и история
+core/appupdate.py      релизы Zapret Monitor, загрузка и запуск установщика
+core/logging_setup.py  журнал, ротация и перехват исключений
 core/winutil.py        службы, драйвер WinDivert, реестр, elevation, ярлык
 core/strategies.py     список стратегий, нумерация как в service.bat, справка
 core/maintenance.py    обслуживание: ipset, hosts, фильтры, фейки, диагностика
-core/versions.py       версии и GitHub API
+core/versions.py       версии zapret и GitHub API
 core/updater.py        git/ZIP-обновление
 core/paths.py          проверка относительных путей архивов и состояния списков
 core/safeupdate.py     установка обновления, проверки и возврат службы

@@ -447,7 +447,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertNotIn("обновлён и проверен", text)
 
     def test_double_click_opens_help_without_switching_service(self):
-        with patch.object(app, "StrategyHelpDialog") as dialog_type:
+        with patch("ui.main_window.StrategyHelpDialog") as dialog_type:
             dialog = dialog_type.return_value
             dialog.list.count.return_value = len(self.names)
             dialog.list.item.side_effect = lambda row: types.SimpleNamespace(text=lambda: self.names[row])
@@ -731,6 +731,49 @@ class InterfaceTests(unittest.TestCase):
             for dialog in dialogs:
                 dialog.close()
                 dialog.deleteLater()
+
+    def test_monitor_update_notification_is_quiet_at_startup(self):
+        release = app.appupdate.MonitorRelease(
+            tag="v1.1.0",
+            html_url="https://example.invalid/v1.1.0",
+        )
+        update = app.appupdate.MonitorUpdate(
+            local="1.0.8", remote="1.1.0", available=True, release=release
+        )
+        self.window._monitor_check_silent = True
+        with patch.object(config, "save_config"), \
+             patch.object(self.window, "_notify") as notify, \
+             patch.object(self.window, "notice") as notice:
+            self.window._on_monitor_update_ready(update)
+        notify.assert_called_once()
+        notice.show_message.assert_not_called()
+        self.assertEqual(self.window.monitor_update.remote, "1.1.0")
+        self.assertIn("1.1.0", self.window.log.toPlainText())
+
+    def test_manual_monitor_check_reports_latest_version(self):
+        update = app.appupdate.MonitorUpdate(
+            local="1.1.0", remote="1.1.0", available=False
+        )
+        self.window._monitor_check_silent = False
+        with patch.object(self.window, "notice") as notice:
+            self.window._on_monitor_update_ready(update)
+        notice.show_message.assert_called_once()
+        self.assertIn("последняя версия", notice.show_message.call_args.args[1])
+
+    def test_service_action_result_updates_log_and_tray(self):
+        with patch.object(self.window, "refresh_status"), \
+             patch.object(self.window, "_set_busy"), \
+             patch.object(self.window, "_notify") as notify:
+            self.window._on_service_action_done("stop", True, "")
+        self.assertIn("остановлена", self.window.log.toPlainText())
+        notify.assert_called_once()
+
+    def test_diagnostics_text_includes_version_and_log(self):
+        with patch.object(app.logging_setup, "tail", return_value="line one"):
+            text = self.window._diagnostics_text()
+        self.assertIn("1.1.0", text)
+        self.assertIn(str(self.root), text)
+        self.assertIn("line one", text)
 
 
 if __name__ == "__main__":

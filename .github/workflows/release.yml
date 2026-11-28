@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v1.1.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONIOENCODING: utf-8
+        run: python -m unittest discover -s tests -v
+
+      - name: Build installer
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File installer/build.ps1
+
+      - name: Check version matches the tag
+        shell: pwsh
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          $version = python -c "from core import __version__; print(__version__)"
+          $tag = $env:TAG.TrimStart('v')
+          if ($version -ne $tag) {
+            throw "core/__init__.py has $version, but the tag is $env:TAG"
+          }
+
+      - name: Sign installer
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_CERTIFICATE_BASE64) {
+            Write-Host "A code-signing certificate is not configured."
+            Write-Host "The installer will be published unsigned."
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "zapret-monitor.pfx"
+          [IO.File]::WriteAllBytes(
+            $pfx,
+            [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64)
+          )
+          ./tools/sign.ps1 -Path dist/ZapretMonitorSetup.exe `
+            -CertificatePath $pfx `
+            -Password $env:WINDOWS_CERTIFICATE_PASSWORD
+
+      - name: Write checksums
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash dist/ZapretMonitorSetup.exe -Algorithm SHA256).Hash
+          "$hash  ZapretMonitorSetup.exe" |
+            Set-Content -Path dist/SHA256.txt -Encoding ascii
+          Get-Content dist/SHA256.txt
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          gh release create $env:TAG `
+            dist/ZapretMonitorSetup.exe `
+            dist/SHA256.txt `
+            --title "Zapret Monitor $env:TAG" `
+            --generate-notes `
+            --latest

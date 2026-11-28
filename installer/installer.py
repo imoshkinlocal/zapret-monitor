@@ -499,7 +499,7 @@ def register_uninstall(install_dir: Path) -> None:
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as key:
         values = {
             "DisplayName": APP_NAME,
-            "DisplayVersion": "1.0",
+            "DisplayVersion": app_version(install_dir),
             "Publisher": "Zapret Monitor",
             "InstallLocation": str(install_dir),
             "DisplayIcon": str(install_dir / "assets" / "app.ico"),
@@ -512,6 +512,25 @@ def register_uninstall(install_dir: Path) -> None:
         }
         for name, value in values.items():
             winreg.SetValueEx(key, name, 0, winreg.REG_SZ if isinstance(value, str) else winreg.REG_DWORD, value)
+
+
+def app_version(install_dir: Path) -> str:
+    """Read the version written next to the bundled executable."""
+    marker = install_dir / "version.txt"
+    try:
+        text = marker.read_text(encoding="utf-8").strip()
+        if text:
+            return text.splitlines()[0].strip()
+    except OSError:
+        pass
+    path = install_dir / "core" / "__init__.py"
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("__version__"):
+                return line.split("=", 1)[1].strip().strip("\"'")
+    except (OSError, IndexError):
+        pass
+    return "1.0"
 
 
 # -------------------------------------------------------------- installation

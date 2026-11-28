@@ -56,6 +56,7 @@ DEFAULTS: dict[str, Any] = {
     # pre-releases do not bump LOCAL_VERSION in service.bat.
     "installed_release_tag": "",
     "last_update_iso": "",
+    "monitor_notified_version": "",
 }
 
 
