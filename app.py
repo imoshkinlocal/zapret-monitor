@@ -83,7 +83,7 @@ APP_TITLE = "Zapret Monitor"
 GREEN = "#2ecc71"
 AMBER = "#f1c40f"
 RED = "#e74c3c"
-GRAY = "#7f8c8d"
+GRAY = "#8f7a80"
 APP_DIR = winutil.resource_dir()
 DEFAULT_ICON_PATH = APP_DIR / "assets" / "app.ico"
 DEFAULT_GIF_PATH = APP_DIR / "assets" / "gzpad.gif"
@@ -517,7 +517,7 @@ class SettingsDialog(QDialog):
         theme_row.addWidget(QLabel("Тема приложения:"))
         self.theme_combo = QComboBox()
         self.theme_combo.setAccessibleName("Тема приложения")
-        for title, key in (("Системная", "system"), ("Светлая", "light"), ("Тёмная", "dark")):
+        for title, key in (("Системная", "system"), ("Светлая", "light"), ("Красно-чёрная", "dark")):
             self.theme_combo.addItem(title, key)
         self.theme_combo.setCurrentIndex(max(0, self.theme_combo.findData(self._original_theme_mode)))
         self.theme_combo.currentIndexChanged.connect(

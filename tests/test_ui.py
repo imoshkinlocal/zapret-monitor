@@ -21,7 +21,7 @@ if sys.platform != "win32":
     sys.modules.setdefault("core.sysmon", types.ModuleType("core.sysmon"))
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtGui import QAction, QPalette
+from PySide6.QtGui import QAction, QColor, QPalette
 from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox, QScrollArea, QSystemTrayIcon
 
 import app
@@ -543,6 +543,18 @@ class InterfaceTests(unittest.TestCase):
             self.assertFalse(self.window.btn_settings.icon().isNull())
             self.assertEqual(theme_colors(), COLORS[mode])
             self.assertNotIn("@", self.qt.styleSheet())
+
+    def test_default_dark_theme_is_red_black(self):
+        dark = COLORS["dark"]
+        background = QColor(dark["bg"])
+        accent = QColor(dark["accent"])
+        self.assertLess(background.lightness(), 40)
+        self.assertGreater(accent.red(), accent.green())
+        self.assertGreater(accent.red(), accent.blue())
+        dialog = app.SettingsDialog(dict(config.DEFAULTS), self.window)
+        self.addCleanup(dialog.deleteLater)
+        index = dialog.theme_combo.findData("dark")
+        self.assertEqual(dialog.theme_combo.itemText(index), "Красно-чёрная")
 
     def test_system_theme_tracks_changes_and_explicit_theme_ignores_them(self):
         manager = apply_theme(self.qt, "system")
