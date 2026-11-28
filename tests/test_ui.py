@@ -261,6 +261,13 @@ class InterfaceTests(unittest.TestCase):
         self.assertNotIn("после проверки", self.window.overview_log.toPlainText())
         self.assertIn("после проверки", self.window.log.toPlainText())
 
+    def test_version_label_shows_installed_build(self):
+        self.window.local_version = "2.0.0-rc2"
+        self.window.update_info = None
+        self.window._apply_status_view()
+        self.assertEqual(self.window.lbl_version.text(), "2.0.0-rc2")
+        self.assertNotIn("1.10.4", self.window.lbl_version.text())
+
     def test_update_error_is_not_reported_as_success(self):
         with patch.object(QMessageBox, "warning") as warning, \
              patch.object(self.window, "refresh_status"), \

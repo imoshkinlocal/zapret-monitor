@@ -3162,9 +3162,15 @@ class MainWindow(QMainWindow):
             return
 
         try:
-            self.local_version = versions.local_version(self.root)
+            file_version = versions.local_version(self.root)
         except versions.VersionError:
             self.local_version = "?"
+        else:
+            self.local_version = versions.installed_version(
+                self.root,
+                str(self.cfg.get("installed_release_tag") or ""),
+                file_version=file_version,
+            )
 
         self.strategy = winutil.installed_strategy() or ""
         if fetch_service:
@@ -3181,16 +3187,9 @@ class MainWindow(QMainWindow):
     def _apply_status_view(self) -> None:
         self._update_strategy_actions()
         self._update_guidance()
-        installed_tag = str(self.cfg.get("installed_release_tag") or "").strip()
-        installed_label = self.local_version
-        if installed_tag and versions.version_key(installed_tag) != versions.version_key(
-            self.local_version
-        ):
-            # Pre-releases do not bump LOCAL_VERSION: show the real release tag.
-            installed_label = f"{self.local_version} · {installed_tag}"
         if self.update_info and self.update_info.available:
             self.lbl_version.setText(
-                f"{self.update_info.local} → {self.update_info.remote_label}"
+                f"{self.local_version} → {self.update_info.remote_label}"
             )
             self.lbl_version_sub.setText(
                 "доступно обновление"
@@ -3198,7 +3197,7 @@ class MainWindow(QMainWindow):
             )
             set_tone(self.lbl_version_sub, "warning")
         else:
-            self.lbl_version.setText(installed_label)
+            self.lbl_version.setText(self.local_version)
             if self.local_version == "?":
                 self.lbl_version_sub.setText("service.bat не найден")
                 set_tone(self.lbl_version_sub, "error")
@@ -3255,7 +3254,7 @@ class MainWindow(QMainWindow):
         self._last_status_color = tray_color
         self.tray.setIcon(make_icon(tray_color))
         self.tray.setToolTip(
-            f"{APP_TITLE}\nВерсия: {installed_label}\n"
+            f"{APP_TITLE}\nВерсия: {self.local_version}\n"
             f"Стратегия: {self.strategy or '—'}\nСлужба: {state_label}"
         )
 

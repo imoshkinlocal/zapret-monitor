@@ -88,6 +88,24 @@ class ReleasesTests(unittest.TestCase):
         self.assertTrue(newest.zip_url.endswith("2.0.0-rc2.zip"))
 
 
+class InstalledVersionTests(unittest.TestCase):
+    def test_prerelease_tag_overrides_stale_local_version(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "service.bat").write_text(
+                'set "LOCAL_VERSION=1.10.4"\n', encoding="utf-8"
+            )
+            self.assertEqual(
+                versions.installed_version(root, "2.0.0-rc2"), "2.0.0-rc2"
+            )
+            self.assertEqual(versions.installed_version(root, "1.9.9"), "1.10.4")
+            self.assertEqual(versions.installed_version(root), "1.10.4")
+            (root / "service.bat").unlink()
+            self.assertEqual(
+                versions.installed_version(root, "2.0.0-rc2"), "2.0.0-rc2"
+            )
+
+
 class CheckForUpdateTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -120,6 +138,18 @@ class CheckForUpdateTests(unittest.TestCase):
         )
         self.assertFalse(info.available)
         self.assertEqual(info.remote, "2.0.0-rc2")
+        # The UI must report the build actually installed, not the stale
+        # LOCAL_VERSION left in service.bat by upstream.
+        self.assertEqual(info.local, "2.0.0-rc2")
+
+    def test_installed_tag_older_than_files_is_ignored(self):
+        info = self.check(
+            [_payload("2.0.0-rc2", prerelease=True), _payload("1.10.4")],
+            "1.10.4",
+            installed_tag="1.9.9",
+        )
+        self.assertEqual(info.local, "1.10.4")
+        self.assertTrue(info.available)
 
     def test_next_prerelease_is_offered(self):
         info = self.check(
@@ -131,6 +161,7 @@ class CheckForUpdateTests(unittest.TestCase):
             "1.10.4",
             installed_tag="2.0.0-rc2",
         )
+        self.assertEqual(info.local, "2.0.0-rc2")
         self.assertTrue(info.available)
         self.assertEqual(info.remote, "2.0.0-rc3")
 

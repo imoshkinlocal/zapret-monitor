@@ -79,6 +79,31 @@ def local_version(zapret_dir: str | Path) -> str:
     return match.group(1).strip()
 
 
+def installed_version(
+    zapret_dir: str | Path,
+    installed_tag: str = "",
+    *,
+    file_version: str | None = None,
+) -> str:
+    """Version of the build that is actually on disk.
+
+    Upstream pre-releases keep the previous ``LOCAL_VERSION`` in ``service.bat``
+    (e.g. ``2.0.0-rc2`` still reports ``1.10.4``), so the release tag recorded
+    by the monitor is the only evidence of the installed build. The tag is used
+    only while it is newer than the file version; after a manual downgrade the
+    file version wins again.
+    """
+    if file_version is None:
+        try:
+            file_version = local_version(zapret_dir)
+        except VersionError:
+            file_version = ""
+    tag = (installed_tag or "").strip()
+    if tag and (not file_version or version_key(tag) > version_key(file_version)):
+        return tag
+    return file_version or tag
+
+
 def remote_version(timeout: int = 15) -> str:
     raw = http_get(RAW_VERSION_URL, timeout=timeout).decode("utf-8", "replace").strip()
     if not raw:
@@ -208,9 +233,10 @@ def check_for_update(
     needed because upstream release candidates keep the previous value of
     ``LOCAL_VERSION`` in ``service.bat`` (e.g. ``2.0.0-rc2`` still reports
     ``1.10.4``), so the file version alone cannot tell that the newest
-    pre-release is already installed.
+    pre-release is already installed. ``UpdateInfo.local`` therefore reports the
+    build that is actually installed, not the value written in ``service.bat``.
     """
-    local = local_version(zapret_dir)
+    local = installed_version(zapret_dir, installed_tag)
 
     candidates: list[str] = []
     try:
