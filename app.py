@@ -1810,6 +1810,10 @@ class MainWindow(QMainWindow):
         more_menu = QMenu(more)
         self.btn_folder = more_menu.addAction("Открыть папку zapret")
         self.btn_folder.triggered.connect(self._open_folder)
+        more_menu.addSeparator()
+        self.btn_list_changes = more_menu.addAction("Изменения списков…")
+        self.btn_list_changes.setToolTip("Сравнить списки, которые не удалось объединить автоматически")
+        self.btn_list_changes.triggered.connect(self.review_list_changes)
         help_action = more_menu.addAction("Как пользоваться…")
         help_action.triggered.connect(self._open_usage)
         more.setMenu(more_menu)
@@ -1829,23 +1833,22 @@ class MainWindow(QMainWindow):
         warning.setWordWrap(True)
         layout.addWidget(warning)
 
-        lists_card = QFrame()
-        lists_card.setObjectName("card")
-        lists_layout = QVBoxLayout(lists_card)
-        lists_layout.setContentsMargins(18, 14, 18, 14)
-        lists_layout.addWidget(self._section_label("СПИСКИ"))
-        merge_hint = QLabel(
-            "Ваши правки обычных списков сохраняются при объединении. "
-            "Hosts и IPSet обновляются из релиза."
+        log_card = QFrame()
+        log_card.setObjectName("card")
+        log_layout = QVBoxLayout(log_card)
+        log_layout.setContentsMargins(18, 14, 18, 14)
+        log_layout.addWidget(self._section_label("ЖУРНАЛ ПРОВЕРКИ"))
+        self.overview_log = QPlainTextEdit()
+        self.overview_log.setReadOnly(True)
+        self.overview_log.setPlaceholderText(
+            "Журнал появится здесь после запуска быстрой или полной проверки."
         )
-        merge_hint.setObjectName("sub")
-        merge_hint.setWordWrap(True)
-        lists_layout.addWidget(merge_hint)
-        self.btn_list_changes = QPushButton("Изменения списков…")
-        self.btn_list_changes.setToolTip("Сравнить списки, которые не удалось объединить автоматически")
-        self.btn_list_changes.clicked.connect(self.review_list_changes)
-        lists_layout.addWidget(self.btn_list_changes)
-        layout.addWidget(lists_card)
+        self.overview_log.setMaximumBlockCount(2000)
+        self.overview_log.setFont(QFont("Consolas", 9))
+        self.overview_log.setFixedHeight(190)
+        log_layout.addWidget(self.overview_log)
+        layout.addWidget(log_card)
+        self._overview_logging = False
 
         result_card = QFrame()
         result_card.setObjectName("card")
@@ -2696,6 +2699,19 @@ class MainWindow(QMainWindow):
     def append_log(self, text: str) -> None:
         for line in str(text).rstrip("\r\n").splitlines():
             self.log.appendPlainText(line)
+            if getattr(self, "_overview_logging", False):
+                self._append_overview_log(line)
+
+    def _begin_check_log(self, title: str) -> None:
+        """Start a fresh journal on the overview tab for the upcoming check."""
+        self._overview_logging = True
+        self.overview_log.clear()
+
+    def _append_overview_log(self, text: str) -> None:
+        if not hasattr(self, "overview_log"):
+            return
+        for line in str(text).rstrip("\r\n").splitlines():
+            self.overview_log.appendPlainText(line)
 
     def _tab_changed(self, index: int) -> None:
         if index == 1:
@@ -2978,9 +2994,13 @@ class MainWindow(QMainWindow):
         kind = self._scheduled_kind
         self._scheduled_kind = None
         was_cancelled = self.worker is not None and self.worker.cancel.is_set()
+        check_running = getattr(self, "_overview_logging", False)
         self._cleanup_worker()
         if was_cancelled:
             return
+        if check_running:
+            first_line = message.splitlines()[0] if message else "неизвестная ошибка"
+            self._append_overview_log(f"[ERROR] {first_line}")
         if kind is not None:
             self.append_log(f"[ERROR] Плановая проверка не удалась: {message}")
             self._notify(
@@ -2998,6 +3018,7 @@ class MainWindow(QMainWindow):
             self.worker = None
         self._cancellable = False
         self._update_active = False
+        self._overview_logging = False
         self._set_busy(False)
         self.refresh_status()
         self._refresh_strategy_table()
@@ -3311,7 +3332,7 @@ class MainWindow(QMainWindow):
                              "Решение сохранено",
                              f"{rel}: {'принята версия обновления' if use_incoming else 'оставлена ваша версия'}.\n"
                              "Для применения изменённых списков выберите текущую стратегию и нажмите «Сделать текущей». "
-                             "Остальные спорные файлы — в «Изменения списков…».", duration=0),
+                             "Остальные спорные файлы — «Ещё… → Изменения списков…».", duration=0),
                          cancellable=False)
 
     def _open_usage(self) -> None:
@@ -3577,7 +3598,7 @@ class MainWindow(QMainWindow):
             "в папке zapret заменены версией из обновления."
         )
         if conflicts:
-            lines.append(f"Требуют решения: {len(conflicts)} списков. Ваша версия сохранена. Откройте «Обзор → Изменения списков…».")
+            lines.append(f"Требуют решения: {len(conflicts)} списков. Ваша версия сохранена. Откройте «Ещё… → Изменения списков…».")
         if not full_check:
             lines.append(
                 "Проверена текущая стратегия. Для сравнения остальных нажмите «Полная проверка»."
@@ -3783,6 +3804,7 @@ class MainWindow(QMainWindow):
                     log("[monitor] Возвращаю службу…")
                     self._start_service_logged(log)
 
+        self._begin_check_log("Быстрая проверка")
         self._start_task("Быстрая проверка", work, self._quick_finished, cancellable=True)
 
     def _quick_finished(self, data: dict) -> None:
@@ -3795,6 +3817,9 @@ class MainWindow(QMainWindow):
         self._record(run.result, "quick", name)
         self._mark_quick_done()
         percent = 100 * score.health
+        self._append_overview_log(
+            f"[monitor] Итог: {name} — {score.ok}/{score.total} ({percent:.0f}%)."
+        )
         if percent >= 85:
             verdict = "стратегия в порядке"
             box = QMessageBox.information
@@ -3863,6 +3888,7 @@ class MainWindow(QMainWindow):
                     log("[monitor] Возвращаю службу…")
                     self._start_service_logged(log)
 
+        self._begin_check_log("Полная проверка")
         self._start_task("Полная проверка", work, self._full_finished, cancellable=True)
 
     def _full_finished(self, data: dict) -> None:
@@ -3890,6 +3916,9 @@ class MainWindow(QMainWindow):
             )
         if best:
             lines.append(f"Лучшая: {best}")
+        self._append_overview_log(
+            "[monitor] Полная проверка завершена. " + (" | ".join(lines) or "Нет данных.")
+        )
 
         if auto:
             self.append_log(

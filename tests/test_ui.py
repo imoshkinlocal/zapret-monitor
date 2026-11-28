@@ -21,7 +21,7 @@ if sys.platform != "win32":
     sys.modules.setdefault("core.sysmon", types.ModuleType("core.sysmon"))
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QAction, QPalette
 from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox, QScrollArea, QSystemTrayIcon
 
 import app
@@ -250,6 +250,16 @@ class InterfaceTests(unittest.TestCase):
         self.window.admin = False
         self.window._set_busy(False)
         self.assertFalse(self.window.btn_list_changes.isEnabled())
+
+    def test_check_journal_is_shown_on_overview(self):
+        self.assertIsInstance(self.window.btn_list_changes, QAction)
+        self.window._begin_check_log("Быстрая проверка")
+        self.window.append_log("[monitor] тестовая строка")
+        self.assertIn("тестовая строка", self.window.overview_log.toPlainText())
+        self.window._overview_logging = False
+        self.window.append_log("[monitor] после проверки")
+        self.assertNotIn("после проверки", self.window.overview_log.toPlainText())
+        self.assertIn("после проверки", self.window.log.toPlainText())
 
     def test_update_error_is_not_reported_as_success(self):
         with patch.object(QMessageBox, "warning") as warning, \
