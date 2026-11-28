@@ -98,6 +98,7 @@ class RecoveryTests(RecoveryFixture):
         maintenance.apply_hosts(remote)
 
         text = self.hosts.read_text(encoding="utf-8")
+        self.assertIn("127.0.0.1 localhost", text)
         self.assertEqual(text.count("new.site"), 1)
         self.assertEqual(text.count("other.site"), 1)
         self.assertEqual(text.count(maintenance.HOSTS_BEGIN), 1)
