@@ -93,6 +93,9 @@ from ui.constants import (
 from ui.timeutil import fmt_date, parse_iso, iso_now, parse_hhmm, human_delta
 from ui.icons import make_icon, make_gear_icon, window_icon, convert_to_ico
 from ui.worker import Worker
+from ui.lists_dialog import ListsDialog
+from ui.maintenance_dialog import MaintenanceDialog
+from ui.strategy_help import StrategyHelpDialog
 
 
 class SettingsDialog(QDialog):

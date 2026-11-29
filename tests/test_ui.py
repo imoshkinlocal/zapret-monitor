@@ -478,6 +478,24 @@ class InterfaceTests(unittest.TestCase):
         dialog.quick_hours.setValue(9)
         self.assertEqual(dialog.result_settings()["quick_check_hours"], 9)
 
+    def test_settings_child_dialogs_are_imported(self):
+        from ui import settings_dialog as module
+
+        dialog = app.SettingsDialog(dict(config.DEFAULTS), self.window)
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.close)
+        dialog.path_edit.setText(str(self.root))
+        handlers = (
+            ("ListsDialog", dialog._open_lists),
+            ("MaintenanceDialog", dialog._open_maintenance),
+            ("StrategyHelpDialog", dialog._open_strategy_help),
+        )
+        for name, handler in handlers:
+            with patch.object(module, name) as child:
+                handler()
+            child.assert_called_once()
+            self.assertEqual(child.call_args.args[0], str(self.root))
+
     def test_render_all_pages(self):
         output = os.environ.get("ZAPRET_UI_SCREENSHOTS")
         if output:
@@ -771,7 +789,7 @@ class InterfaceTests(unittest.TestCase):
     def test_diagnostics_text_includes_version_and_log(self):
         with patch.object(app.logging_setup, "tail", return_value="line one"):
             text = self.window._diagnostics_text()
-        self.assertIn("1.1.0", text)
+        self.assertIn(app.core.__version__, text)
         self.assertIn(str(self.root), text)
         self.assertIn("line one", text)
 
