@@ -549,7 +549,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\release.ps1 -Version 1
 ## Лицензия
 
 Проект распространяется по лицензии MIT. Copyright (c) 2026 imoshkinlocal.
-Полный текст — в файле [LICENSE](LICENSE).
+Полный текст в файле [LICENSE](LICENSE).
 
 ## Файлы
 
