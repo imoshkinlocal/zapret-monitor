@@ -292,7 +292,8 @@ class MaintenanceDialog(QDialog):
 
         hint = QLabel(
             "Блок zapret добавляется между маркерами, остальные строки hosts "
-            "не изменяются. Для записи нужны права администратора. "
+            "не изменяются. Если запись запрещена, приложение восстановит "
+            "стандартные права администратора и повторит попытку. "
             "Дополнительные записи ниже хранятся отдельно и добавляются в блок "
             "при каждом обновлении списка."
         )
@@ -470,6 +471,32 @@ class MaintenanceDialog(QDialog):
             )
             self.apply_hosts_button.setEnabled(True)
 
+    def _hosts_error(self, exc: Exception) -> None:
+        """Explain a hosts write failure and offer a restart with rights."""
+        if not isinstance(exc, maintenance.HostsPermissionError):
+            QMessageBox.warning(self, "Hosts", str(exc))
+            return
+        if not winutil.is_admin():
+            answer = QMessageBox.question(
+                self,
+                "Hosts",
+                "Для записи в hosts нужны права администратора.\n\n"
+                "Перезапустить Zapret Monitor с этими правами?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                if winutil.relaunch_as_admin():
+                    QApplication.quit()
+                    return
+                QMessageBox.warning(
+                    self,
+                    "Hosts",
+                    "Не удалось запросить права администратора. "
+                    "Запустите приложение вручную через «Запуск от имени администратора».",
+                )
+                return
+        QMessageBox.warning(self, "Hosts", str(exc))
+
     def _apply_hosts(self) -> None:
         if not self._hosts_payload:
             return
@@ -477,7 +504,7 @@ class MaintenanceDialog(QDialog):
             maintenance.save_extra_hosts(self.extra_hosts_edit.toPlainText())
             maintenance.apply_hosts(self._hosts_payload)
         except maintenance.MaintenanceError as exc:
-            QMessageBox.warning(self, "Hosts", str(exc))
+            self._hosts_error(exc)
             return
         maintenance.flush_dns()
         self.extra_hosts_edit.setPlainText(maintenance.read_extra_hosts())
@@ -499,7 +526,7 @@ class MaintenanceDialog(QDialog):
         try:
             removed = maintenance.remove_hosts_block()
         except maintenance.MaintenanceError as exc:
-            QMessageBox.warning(self, "Hosts", str(exc))
+            self._hosts_error(exc)
             return
         maintenance.flush_dns()
         self._refresh_hosts_status()
@@ -509,7 +536,17 @@ class MaintenanceDialog(QDialog):
     def _open_hosts(self) -> None:
         import subprocess
 
-        subprocess.Popen(["notepad.exe", str(maintenance.HOSTS_PATH)])
+        path = str(maintenance.HOSTS_PATH)
+        if winutil.is_admin() or maintenance.hosts_writable():
+            subprocess.Popen(["notepad.exe", path])
+            return
+        if not winutil.run_elevated("notepad.exe", [path]):
+            QMessageBox.warning(
+                self,
+                "Hosts",
+                "Без прав администратора Notepad не сохранит изменения. "
+                "Перезапустите приложение от имени администратора.",
+            )
 
     # ------------------------------------------------------------ fakes tab
     def _build_fakes_tab(self) -> QWidget:

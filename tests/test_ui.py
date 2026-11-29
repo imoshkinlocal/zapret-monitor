@@ -794,5 +794,34 @@ class InterfaceTests(unittest.TestCase):
         self.assertIn("line one", text)
 
 
+    def test_hosts_permission_error_offers_elevated_restart(self):
+        with patch.object(app.maintenance, "read_extra_hosts", return_value=""), \
+             patch.object(app.maintenance, "hosts_state", return_value="current"):
+            dialog = app.MaintenanceDialog(str(self.root), self.window)
+        self.addCleanup(dialog.deleteLater)
+        error = app.maintenance.HostsPermissionError("Нет прав на запись hosts.")
+        with patch.object(app.maintenance.winutil, "is_admin", return_value=False), \
+             patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
+             patch.object(app.maintenance.winutil, "relaunch_as_admin", return_value=True), \
+             patch.object(QApplication, "quit") as quit_app, \
+             patch.object(QMessageBox, "warning") as warning:
+            dialog._hosts_error(error)
+        quit_app.assert_called_once()
+        warning.assert_not_called()
+
+    def test_open_hosts_elevates_notepad_without_write_access(self):
+        with patch.object(app.maintenance, "read_extra_hosts", return_value=""), \
+             patch.object(app.maintenance, "hosts_state", return_value="current"):
+            dialog = app.MaintenanceDialog(str(self.root), self.window)
+        self.addCleanup(dialog.deleteLater)
+        with patch.object(app.maintenance, "hosts_writable", return_value=False), \
+             patch.object(app.maintenance.winutil, "is_admin", return_value=False), \
+             patch.object(app.maintenance.winutil, "run_elevated", return_value=True) as elevated, \
+             patch("subprocess.Popen") as popen:
+            dialog._open_hosts()
+        elevated.assert_called_once_with("notepad.exe", [str(app.maintenance.HOSTS_PATH)])
+        popen.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

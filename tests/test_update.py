@@ -1,6 +1,8 @@
 """Update regression tests with temporary files and mocked Windows APIs."""
 
 import io
+import os
+import stat
 import sys
 import tempfile
 import threading
@@ -159,6 +161,31 @@ class SafeUpdateTests(UpdateFixture):
         self.assertFalse(data["hosts_checked"])
         self.assertEqual(data["hosts_state"], "current")
 
+    def test_hosts_write_clears_read_only_attribute(self):
+        os.chmod(self.hosts, stat.S_IREAD)
+        self.assertFalse(maintenance.hosts_writable())
+        with patch.object(maintenance, "_run") as run:
+            maintenance.apply_hosts("2.2.2.2 new.site")
+        run.assert_not_called()
+        self.assertIn("new.site", maintenance.read_hosts())
+        self.assertTrue(maintenance.hosts_writable())
+
+    def test_hosts_write_reports_missing_rights_without_admin(self):
+        with patch.object(maintenance, "_repair_hosts_access", return_value=False), \
+             patch.object(maintenance.winutil, "is_admin", return_value=False), \
+             patch.object(Path, "write_bytes", side_effect=PermissionError(13, "denied")):
+            with self.assertRaises(maintenance.HostsPermissionError):
+                maintenance.apply_hosts("2.2.2.2 new.site")
+
+    def test_hosts_write_reports_blocking_software_when_admin(self):
+        with patch.object(maintenance, "_repair_hosts_access", return_value=False), \
+             patch.object(maintenance.winutil, "is_admin", return_value=True), \
+             patch.object(Path, "write_bytes", side_effect=PermissionError(13, "denied")):
+            with self.assertRaises(maintenance.MaintenanceError) as ctx:
+                maintenance.apply_hosts("2.2.2.2 new.site")
+        self.assertNotIsInstance(ctx.exception, maintenance.HostsPermissionError)
+        self.assertIn("антивирус", str(ctx.exception))
+
     def test_failed_test_keeps_new_version_and_resumes_service(self):
         old_hosts = maintenance.snapshot_hosts_block()
         self.write("lists/ipset-all.txt", b"old ipset")
@@ -241,6 +268,21 @@ class SafeUpdateTests(UpdateFixture):
         updater._restore_preserved(self.root, snapshot)
         self.assertEqual((self.root / "utils/game_filter.enabled").read_bytes(), b"enabled")
         self.assertEqual((self.root / "lists/ipset-all.txt").read_bytes(), b"new ipset")
+
+
+class WinUtilTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows shell API")
+    def test_run_elevated_reports_shell_result(self):
+        from core import winutil
+
+        with patch.object(
+            winutil.ctypes.windll.shell32, "ShellExecuteW", return_value=42
+        ):
+            self.assertTrue(winutil.run_elevated("notepad.exe", [r"C:\hosts"]))
+        with patch.object(
+            winutil.ctypes.windll.shell32, "ShellExecuteW", return_value=5
+        ):
+            self.assertFalse(winutil.run_elevated("notepad.exe", [r"C:\hosts"]))
 
 
 class PathSafetyTests(unittest.TestCase):

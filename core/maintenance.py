@@ -12,7 +12,9 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
+import time
 import urllib.error
 import urllib.request
 import winreg
@@ -55,6 +57,10 @@ DEFAULT_UDP_RANGE = "1024-65535"
 
 class MaintenanceError(RuntimeError):
     pass
+
+
+class HostsPermissionError(MaintenanceError):
+    """Hosts exists but the current process may not write it."""
 
 
 # ------------------------------------------------------------------ network
@@ -534,16 +540,91 @@ def hosts_mappings_without_block(new_content: str, *, with_extras: bool = False)
     return expected <= present
 
 
-def _write_hosts(text: str) -> None:
-    encoding = _hosts_encoding()
+def hosts_writable() -> bool:
+    """True when the current process can open hosts for writing."""
     try:
-        HOSTS_PATH.write_bytes(text.encode(encoding, "replace"))
+        with HOSTS_PATH.open("r+b"):
+            return True
+    except OSError:
+        return False
+
+
+def _grant_administrators_hosts() -> None:
+    """Restore the default Windows ACE on hosts (locale-independent SID)."""
+    _run(["icacls", str(HOSTS_PATH), "/grant", "*S-1-5-32-544:F"])
+
+
+def _repair_hosts_access() -> bool:
+    """Clear the read-only flag and restore Administrator access to hosts.
+
+    Some tools and antivirus suites protect hosts by setting the read-only
+    attribute, removing the Administrators ACE or changing the owner.  Each of
+    these looks like PermissionError in Python.  Only the ACE that Windows uses
+    by default is restored, and ownership is taken only as a last resort.
+    """
+    if hosts_writable():
+        return True
+    try:
+        os.chmod(HOSTS_PATH, stat.S_IREAD | stat.S_IWRITE)
+    except OSError:
+        pass
+    if hosts_writable():
+        return True
+    if not winutil.is_admin():
+        return False
+    _grant_administrators_hosts()
+    if hosts_writable():
+        return True
+    # Owner may be TrustedInstaller and the ACL may contain a deny entry.
+    # Take ownership for the Administrators group, then rebuild the ACL from
+    # the parent folder and grant the default Administrator entry again.
+    _run(["takeown", "/f", str(HOSTS_PATH), "/a"])
+    _run(["icacls", str(HOSTS_PATH), "/reset"])
+    _grant_administrators_hosts()
+    return hosts_writable()
+
+
+def _write_hosts_bytes(data: bytes) -> None:
+    for attempt in range(3):
+        try:
+            HOSTS_PATH.write_bytes(data)
+            return
+        except OSError as exc:
+            # WinError 32: another process holds the file open.  A short retry
+            # covers antivirus scans that finish in a few hundred milliseconds.
+            if getattr(exc, "winerror", None) != 32 or attempt == 2:
+                raise
+            time.sleep(0.3)
+
+
+def _write_hosts(text: str) -> None:
+    data = text.encode(_hosts_encoding(), "replace")
+    try:
+        _write_hosts_bytes(data)
+        return
     except PermissionError as exc:
-        raise MaintenanceError(
-            "Нет прав на запись hosts. Запустите Zapret Monitor от имени администратора."
-        ) from exc
+        if getattr(exc, "winerror", None) == 32:
+            raise MaintenanceError(
+                "Файл hosts занят другой программой. Закройте её и повторите попытку."
+            ) from exc
+        first_error = exc
     except OSError as exc:
         raise MaintenanceError(f"Не удалось записать {HOSTS_PATH}: {exc}") from exc
+    if _repair_hosts_access():
+        try:
+            _write_hosts_bytes(data)
+            return
+        except OSError as exc:
+            first_error = exc
+    if winutil.is_admin():
+        raise MaintenanceError(
+            "Не удалось записать hosts даже с правами администратора. "
+            "Проверьте, не блокирует ли файл антивирус или защита системы."
+        ) from first_error
+    raise HostsPermissionError(
+        "Нет прав на запись hosts. Запустите Zapret Monitor от имени "
+        "администратора и повторите попытку."
+    ) from first_error
 
 
 def apply_hosts(new_content: str) -> None:

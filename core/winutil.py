@@ -111,6 +111,18 @@ def relaunch_as_admin(script: Path | None = None, args: list[str] | None = None)
         return False
 
 
+def run_elevated(executable: str, args: list[str], workdir: str | None = None) -> bool:
+    """Start another program elevated. Returns True when it was launched."""
+    try:
+        params = subprocess.list2cmdline(args)
+        result = ctypes.windll.shell32.ShellExecuteW(
+            None, "runas", executable, params, workdir, 1
+        )
+        return int(result) > 32
+    except Exception:
+        return False
+
+
 def acquire_single_instance(name: str = r"Local\ZapretMonitor") -> bool:
     """Return False when another Zapret Monitor instance is already running."""
     global _single_instance_handle
