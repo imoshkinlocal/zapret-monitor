@@ -26,7 +26,7 @@ GUI для [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-
 ## Скачать и установить
 
 Установщик лежит в [Releases](https://github.com/imoshkinlocal/zapret-monitor/releases/latest):
-`ZapretMonitorSetup.exe`, около 65 МБ. Python и PySide6 уже внутри, на другом ПК
+`ZapretMonitorSetup.exe`, около 70 МБ. Python и PySide6 уже внутри, на другом ПК
 ничего доустанавливать не нужно.
 
 Запустите файл от имени администратора, проверьте папку zapret и нажмите
@@ -126,7 +126,7 @@ GUI для [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-
 
 ## Установка на другой компьютер
 
-Готовый установщик называется `ZapretMonitorSetup.exe` (около 65 МБ) и лежит в
+Готовый установщик называется `ZapretMonitorSetup.exe` (около 70 МБ) и лежит в
 Releases. Если собирать самому, он появится в `dist\`. Python и PySide6 внутри,
 на целевом ПК ничего дополнительно ставить не нужно.
 
