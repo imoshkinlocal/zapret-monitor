@@ -9,31 +9,10 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 import core
-from core import (
-    appupdate,
-    config,
-    logging_setup,
-    maintenance,
-    listmerge,
-    results,
-    safeupdate,
-    strategies,
-    testrunner,
-    versions,
-    winutil,
-)
+from core import config, logging_setup, winutil
 from ui.constants import APP_TITLE
-from ui.icons import convert_to_ico, make_gear_icon, make_icon, window_icon
-from ui.timeutil import fmt_date, human_delta, iso_now, parse_hhmm, parse_iso
 from ui.theme import apply_theme
-from ui.usage import UsageDialog
-from ui.listmerge import ListChangesDialog
-from ui.worker import Worker
 from ui.main_window import MainWindow
-from ui.settings_dialog import SettingsDialog
-from ui.strategy_help import StrategyHelpDialog
-from ui.lists_dialog import ListsDialog
-from ui.maintenance_dialog import MaintenanceDialog
 
 
 def main() -> int:
@@ -86,3 +65,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

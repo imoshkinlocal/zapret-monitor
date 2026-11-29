@@ -1,98 +1,25 @@
-"""Shared imports for the extracted UI modules."""
+"""Editor for the txt files in ``<zapret>\\lists``."""
 
 from __future__ import annotations
 
-import html
-import re
-import shutil
-import sys
-import threading
-import time
-import traceback
-from datetime import datetime, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, QThread, QTime, QTimer, Qt, Signal
-from PySide6.QtGui import (
-    QAction,
-    QColor,
-    QFont,
-    QIcon,
-    QImage,
-    QImageWriter,
-    QMovie,
-    QPainter,
-    QPixmap,
-)
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QApplication,
-    QCheckBox,
-    QComboBox,
     QDialog,
-    QDialogButtonBox,
-    QFileDialog,
-    QFrame,
-    QGridLayout,
-    QGroupBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
-    QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QMainWindow,
-    QMenu,
     QMessageBox,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
-    QRadioButton,
-    QSpinBox,
     QSplitter,
-    QSystemTrayIcon,
-    QTableWidget,
-    QTableWidgetItem,
-    QTabWidget,
-    QTextEdit,
-    QTimeEdit,
     QVBoxLayout,
-    QWidget,
 )
 
-from core import (
-    config,
-    maintenance,
-    listmerge,
-    safeupdate,
-    results,
-    strategies,
-    testrunner,
-    versions,
-    winutil,
-)
-from ui.theme import apply_theme, set_tone, theme_colors
-from ui.delegates import ResultDelegate, SortableItem, StatusDelegate, ThemeItemDelegate
-from ui.components import NoticeBar, close_buttons, fit_window, scroll_page
-from ui.filters import StrategyFilters
-from ui.usage import UsageDialog
-from ui.listmerge import ListChangesDialog
-from ui import state as ui_state
-from ui.constants import (
-    APP_TITLE,
-    GREEN,
-    AMBER,
-    RED,
-    GRAY,
-    APP_DIR,
-    DEFAULT_ICON_PATH,
-    DEFAULT_GIF_PATH,
-    GIF_SIZE,
-    SNOOZE_HOURS,
-)
-from ui.timeutil import fmt_date, parse_iso, iso_now, parse_hhmm, human_delta
-from ui.icons import make_icon, make_gear_icon, window_icon, convert_to_ico
-from ui.worker import Worker
+from core import maintenance, winutil
+from ui.components import NoticeBar, close_buttons, fit_window
 
 
 class ListsDialog(QDialog):
@@ -285,3 +212,4 @@ class ListsDialog(QDialog):
     def reject(self) -> None:
         if self._maybe_save():
             super().reject()
+

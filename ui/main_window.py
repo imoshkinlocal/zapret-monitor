@@ -1,8 +1,7 @@
-"""Shared imports for the extracted UI modules."""
+"""Main window: overview, strategies, history, tray and scheduling."""
 
 from __future__ import annotations
 
-import html
 import os
 import platform
 import re
@@ -11,65 +10,39 @@ import sys
 import tempfile
 import threading
 import time
-import traceback
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, QThread, QTime, QTimer, Qt, Signal
-from PySide6.QtGui import (
-    QAction,
-    QColor,
-    QFont,
-    QIcon,
-    QImage,
-    QImageWriter,
-    QMovie,
-    QPainter,
-    QPixmap,
-)
+from PySide6.QtCore import QSize, QTimer, Qt, Signal
+from PySide6.QtGui import QAction, QColor, QFont, QMovie
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
-    QCheckBox,
-    QComboBox,
     QDialog,
-    QDialogButtonBox,
-    QFileDialog,
     QFrame,
-    QGridLayout,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMainWindow,
     QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
-    QRadioButton,
-    QSpinBox,
     QSplitter,
     QSystemTrayIcon,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
-    QTextEdit,
-    QTimeEdit,
     QVBoxLayout,
     QWidget,
 )
 
 import core
-
 from core import (
     appupdate,
     config,
     logging_setup,
-    maintenance,
     listmerge,
     safeupdate,
     results,
@@ -80,7 +53,7 @@ from core import (
 )
 from ui.theme import apply_theme, set_tone, theme_colors
 from ui.delegates import ResultDelegate, SortableItem, StatusDelegate, ThemeItemDelegate
-from ui.components import NoticeBar, close_buttons, fit_window, scroll_page
+from ui.components import NoticeBar, scroll_page
 from ui.filters import StrategyFilters
 from ui.usage import UsageDialog
 from ui.listmerge import ListChangesDialog
@@ -91,7 +64,6 @@ from ui.constants import (
     AMBER,
     RED,
     GRAY,
-    APP_DIR,
     DEFAULT_ICON_PATH,
     DEFAULT_GIF_PATH,
     GIF_SIZE,
@@ -100,11 +72,9 @@ from ui.constants import (
 from ui.timeutil import fmt_date, parse_iso, iso_now, parse_hhmm, human_delta
 from ui.icons import make_icon, make_gear_icon, window_icon, convert_to_ico
 from ui.worker import Worker
-
 from ui.settings_dialog import SettingsDialog
 from ui.strategy_help import StrategyHelpDialog
-from ui.lists_dialog import ListsDialog
-from ui.maintenance_dialog import MaintenanceDialog
+from ui.envcheck import EnvironmentDialog
 
 
 class MainWindow(QMainWindow):
@@ -330,6 +300,8 @@ class MainWindow(QMainWindow):
         log_action.triggered.connect(self._open_log)
         diag_action = more_menu.addAction("Скопировать диагностику")
         diag_action.triggered.connect(self._copy_diagnostics)
+        env_action = more_menu.addAction("Проверка окружения…")
+        env_action.triggered.connect(self._open_environment)
         help_action = more_menu.addAction("Как пользоваться…")
         help_action.triggered.connect(self._open_usage)
         more.setMenu(more_menu)
@@ -734,7 +706,7 @@ class MainWindow(QMainWindow):
         stop_action.triggered.connect(lambda: self._tray_service_action("stop"))
         restart_action = QAction("Перезапустить службу zapret", self)
         restart_action.triggered.connect(lambda: self._tray_service_action("restart"))
-        monitor_update_action = QAction("Обновления Zapret Monitor", self)
+        monitor_update_action = QAction("Обновление Zapret Monitor…", self)
         monitor_update_action.triggered.connect(
             lambda: self.check_monitor_update(silent=False)
         )
@@ -2273,6 +2245,11 @@ class MainWindow(QMainWindow):
         dialog.exec()
         dialog.deleteLater()
 
+    def _open_environment(self) -> None:
+        dialog = EnvironmentDialog(self.root, self)
+        dialog.exec()
+        dialog.deleteLater()
+
     def _update_guidance(self) -> None:
         if not (self.root / "service.bat").is_file():
             message = "Начните здесь: откройте настройки (шестерёнка) и выберите папку zapret с файлом service.bat."
@@ -3109,3 +3086,4 @@ class MainWindow(QMainWindow):
         self.tray.hide()
         event.accept()
         QApplication.quit()
+

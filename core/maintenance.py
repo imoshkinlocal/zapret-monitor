@@ -18,6 +18,7 @@ import time
 import urllib.error
 import urllib.request
 import winreg
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import winutil
@@ -61,6 +62,25 @@ class MaintenanceError(RuntimeError):
 
 class HostsPermissionError(MaintenanceError):
     """Hosts exists but the current process may not write it."""
+
+
+@dataclass(frozen=True)
+class CheckItem:
+    """One environment check result shown to the user."""
+
+    level: str
+    title: str
+    detail: str = ""
+    action: str = ""
+
+    @property
+    def text(self) -> str:
+        parts = [self.title]
+        if self.detail:
+            parts.append(self.detail)
+        if self.action:
+            parts.append(self.action)
+        return ". ".join(part.rstrip(".") for part in parts) + "."
 
 
 # ------------------------------------------------------------------ network
@@ -627,38 +647,55 @@ def _write_hosts(text: str) -> None:
     ) from first_error
 
 
-def apply_hosts(new_content: str) -> None:
+def merged_hosts_text(new_content: str, *, extra: str | None = None) -> str:
+    """Return the hosts file as it would look after applying ``new_content``.
+
+    Nothing is written here, so the caller can show a preview first.
+    ``extra`` overrides the saved extra entries, which lets the dialog preview
+    unsaved edits from its text box.
+    """
     current = read_hosts()
-    merged = merge_hosts(new_content, read_extra_hosts()).strip()
+    extra_text = read_extra_hosts() if extra is None else extra
+    merged = merge_hosts(new_content, extra_text).strip()
     if not merged:
         if HOSTS_BEGIN in current and HOSTS_END in current:
-            updated = _hosts_pattern().sub("", current).rstrip("\n") + "\n"
-            _write_hosts(updated)
-        return
+            return _hosts_pattern().sub("", current).rstrip("\n") + "\n"
+        return current
     block = f"{HOSTS_BEGIN}\n{merged}\n{HOSTS_END}\n"
     if HOSTS_BEGIN in current and HOSTS_END in current:
-        updated = _hosts_pattern().sub(block, current, count=1)
-    else:
-        # A hosts file copied manually from the release already contains these
-        # mappings but no markers. Drop equivalent lines before appending the
-        # block, so every hostname appears once even if spacing differs.
-        merged_keys = {line.casefold() for line in _normalize_hosts_lines(merged)}
-        kept = []
-        for line in current.splitlines():
-            normalized = _normalize_hosts_lines(line)
-            if normalized and normalized[0].casefold() not in merged_keys:
-                kept.append(line)
-        prefix = "\n".join(kept).rstrip("\n")
-        updated = (prefix + "\n\n" if prefix.strip() else "") + block
-    _write_hosts(updated)
+        return _hosts_pattern().sub(block, current, count=1)
+    # A hosts file copied manually from the release already contains these
+    # mappings but no markers. Drop equivalent lines before appending the
+    # block, so every hostname appears once even if spacing differs.
+    merged_keys = {line.casefold() for line in _normalize_hosts_lines(merged)}
+    kept = []
+    for line in current.splitlines():
+        normalized = _normalize_hosts_lines(line)
+        if normalized and normalized[0].casefold() not in merged_keys:
+            kept.append(line)
+    prefix = "\n".join(kept).rstrip("\n")
+    return (prefix + "\n\n" if prefix.strip() else "") + block
+
+
+def apply_hosts(new_content: str) -> None:
+    updated = merged_hosts_text(new_content)
+    if updated != read_hosts():
+        _write_hosts(updated)
+
+
+def hosts_without_block_text() -> str:
+    """Return the hosts file as it would look after removing the zapret block."""
+    current = read_hosts()
+    if HOSTS_BEGIN not in current and HOSTS_END not in current:
+        return current
+    return _hosts_pattern().sub("", current).rstrip("\n") + "\n"
 
 
 def remove_hosts_block() -> bool:
     current = read_hosts()
     if HOSTS_BEGIN not in current:
         return False
-    updated = _hosts_pattern().sub("", current).rstrip("\n") + "\n"
-    _write_hosts(updated)
+    _write_hosts(hosts_without_block_text())
     return True
 
 
@@ -704,83 +741,164 @@ def tcp_timestamps_enabled() -> bool | None:
     return None
 
 
-def diagnostics(root: str | Path) -> list[tuple[str, str]]:
-    """Return ``(level, text)`` pairs: ok / warn / error / info."""
+def environment_checks(root: str | Path) -> list[CheckItem]:
+    """Check everything zapret needs and return results in a fixed order."""
     root = Path(root)
-    report: list[tuple[str, str]] = []
-    report.append(("info", f"Папка zapret: {root}"))
+    report: list[CheckItem] = []
+
+    def add(level: str, title: str, detail: str = "", action: str = "") -> None:
+        report.append(CheckItem(level, title, detail, action))
+
+    add("info", "Папка zapret", str(root))
+
+    if winutil.is_admin():
+        add("ok", "Права администратора есть")
+    else:
+        add(
+            "warn",
+            "Нет прав администратора",
+            "Без них не получится менять службу, hosts и часть настроек Windows",
+            "Запустите Zapret Monitor от имени администратора",
+        )
 
     binary = winutil.service_candidate_binary(root)
     if (root / "service.bat").is_file() and binary is not None:
-        report.append(
-            ("ok", f"Файлы zapret на месте (service.bat, bin\\{binary.name})")
-        )
+        add("ok", "Файлы zapret на месте", f"service.bat и bin\\{binary.name}")
     else:
-        report.append(
-            ("error", "Не найдены service.bat или bin\\winws.exe (bin\\winws2.exe)")
+        add(
+            "error",
+            "Не найдены файлы zapret",
+            "В папке нет service.bat или bin\\winws.exe (bin\\winws2.exe)",
+            "Укажите папку в «Настройки → Папка zapret»",
         )
 
     state = winutil.service_state()
+    label = winutil.SERVICE_LABELS.get(state, state)
     if state == "RUNNING":
-        report.append(("ok", "Служба zapret работает"))
+        add("ok", "Служба zapret работает")
     else:
-        report.append(("warn", f"Служба zapret: {winutil.SERVICE_LABELS.get(state, state)}"))
+        action = (
+            "Выберите стратегию на вкладке «Стратегии» и нажмите «Сделать текущей»"
+            if state in ("ABSENT", "STOPPED")
+            else "Дождитесь завершения перехода или перезапустите службу"
+        )
+        add("warn", f"Служба zapret: {label}", action=action)
         if winutil.service_binary_missing():
             image = winutil.service_binary()
-            report.append(
-                (
-                    "error",
-                    "Служба ссылается на отсутствующий файл "
-                    f"{image.name if image else 'winws.exe'} — она не сможет запуститься. "
-                    "Переустановите стратегию на вкладке «Стратегии».",
-                )
+            add(
+                "error",
+                "Служба ссылается на отсутствующий файл",
+                f"{image.name if image else 'winws.exe'} больше нет на диске, служба не запустится",
+                "Переустановите стратегию на вкладке «Стратегии»",
             )
 
     code, output = _run(["sc", "query", "BFE"], timeout=20)
     if "RUNNING" in output:
-        report.append(("ok", "Base Filtering Engine (BFE) работает"))
+        add("ok", "Base Filtering Engine (BFE) работает")
     else:
-        report.append(
-            ("error", "BFE не запущен — без него zapret не сможет фильтровать трафик")
+        add(
+            "error",
+            "BFE не запущен",
+            "Без него zapret не сможет фильтровать трафик",
+            "Запустите службу Base Filtering Engine",
+        )
+
+    divider_ok = True
+    for name in ("WinDivert.dll", "WinDivert64.sys"):
+        if not (root / "bin" / name).is_file():
+            divider_ok = False
+            add(
+                "error",
+                f"Не найден bin\\{name}",
+                "Файл нужен драйверу WinDivert",
+                "Восстановите файлы zapret из релиза или обновите его",
+            )
+    if divider_ok:
+        add("ok", "Файлы WinDivert на месте")
+
+    driver = winutil.service_state(winutil.DRIVER_NAME)
+    driver_label = winutil.SERVICE_LABELS.get(driver, driver)
+    if driver == "RUNNING":
+        add("ok", "Драйвер WinDivert загружен")
+    elif driver == "ABSENT":
+        add(
+            "info",
+            "Драйвер WinDivert не загружен",
+            "Он запускается вместе со службой zapret",
+        )
+    else:
+        add("info", f"Драйвер WinDivert: {driver_label}")
+
+    curl = shutil.which("curl")
+    if curl:
+        code, output = _run(["curl", "--version"], timeout=10)
+        first = output.splitlines()[0].strip() if output else ""
+        add("ok", "curl найден", first or curl)
+    else:
+        add(
+            "warn",
+            "Не найден curl",
+            "Проверки стратегий используют curl",
+            "Установите curl или обновите Windows 10/11",
+        )
+
+    from . import updater
+
+    git = updater.find_git()
+    if git:
+        add("ok", "Git найден", git)
+    else:
+        add(
+            "info",
+            "Git не найден",
+            "Обновления zapret будут скачиваться ZIP-архивом, это работает, но занимает больше трафика",
         )
 
     proxy = _proxy_enabled()
     if proxy:
-        report.append(("warn", f"Включён системный прокси: {proxy}"))
+        add(
+            "warn",
+            "Включён системный прокси",
+            proxy,
+            "Выключите прокси, если Discord или игры не работают",
+        )
     else:
-        report.append(("ok", "Системный прокси выключен"))
+        add("ok", "Системный прокси выключен")
 
     timestamps = tcp_timestamps_enabled()
     if timestamps is True:
-        report.append(("ok", "Метки времени TCP включены"))
+        add("ok", "Метки времени TCP включены")
     elif timestamps is False:
-        report.append(("warn", "Метки времени TCP выключены — часть стратегий не сработает"))
+        add(
+            "warn",
+            "Метки времени TCP выключены",
+            "Часть стратегий без них не сработает",
+            "Включите их кнопкой в разделе «Диагностика»",
+        )
     else:
-        report.append(("info", "Не удалось определить состояние меток времени TCP"))
+        add("info", "Не удалось определить состояние меток времени TCP")
 
     _, tasks = _run(["tasklist"], timeout=30)
     if "adguardsvc" in tasks.lower():
-        report.append(("warn", "Найден AdGuard — может мешать Discord"))
+        add("warn", "Найден AdGuard", "Он может мешать Discord")
 
     _, services = _run(["sc", "query", "state=", "all"], timeout=60)
     lowered = services.lower()
     conflicts = (
-        ("killer", "Найдены службы Killer — конфликтуют с zapret"),
-        ("tracsrvwrapper", "Найден Check Point — конфликтует с zapret"),
-        ("epwd", "Найден Check Point — конфликтует с zapret"),
-        ("smartbyte", "Найден SmartByte — конфликтует с zapret"),
+        ("killer", "Найдены службы Killer", "Конфликтуют с zapret"),
+        ("tracsrvwrapper", "Найден Check Point", "Конфликтует с zapret"),
+        ("epwd", "Найден Check Point", "Конфликтует с zapret"),
+        ("smartbyte", "Найден SmartByte", "Конфликтует с zapret"),
     )
-    for marker, message in conflicts:
+    for marker, title, detail in conflicts:
         if marker in lowered:
-            report.append(("warn", message))
+            add("warn", title, detail)
     if "intel" in lowered and "connectivity" in lowered and "network" in lowered:
-        report.append(("warn", "Найдена Intel Connectivity Network Service — конфликтует с zapret"))
-
-    for name in ("WinDivert.dll", "WinDivert64.sys"):
-        if (root / "bin" / name).is_file():
-            report.append(("ok", f"bin\\{name} на месте"))
-        else:
-            report.append(("error", f"Не найден bin\\{name}"))
+        add(
+            "warn",
+            "Найдена Intel Connectivity Network Service",
+            "Конфликтует с zapret",
+        )
 
     status = ipset_status(root)
     labels = {
@@ -789,15 +907,34 @@ def diagnostics(root: str | Path) -> list[tuple[str, str]]:
         "any": "пустой файл (фильтр всех адресов)",
         "missing": "файл отсутствует",
     }
-    report.append(("info", f"IPSet: {labels.get(status, status)}"))
+    add("info", "IPSet", labels.get(status, status))
 
     try:
-        state = hosts_state()
+        hosts = hosts_state()
     except MaintenanceError as exc:
-        report.append(("warn", f"hosts: {exc}"))
+        add("warn", "Не удалось прочитать hosts", str(exc))
     else:
-        if state == "missing":
-            report.append(("info", "В hosts нет блока zapret (можно добавить)"))
+        if hosts == "missing":
+            add(
+                "info",
+                "В hosts нет блока zapret",
+                "Его можно добавить на вкладке «Hosts»",
+                "Откройте «Настройки → Обслуживание → Hosts»",
+            )
         else:
-            report.append(("ok", "В hosts есть блок zapret"))
+            add("ok", "Блок zapret есть в hosts")
+    if hosts_writable():
+        add("ok", "hosts доступен для записи")
+    else:
+        add(
+            "warn",
+            "hosts защищён от записи",
+            "При записи приложение попробует вернуть стандартные права",
+            "Если не поможет, проверьте защиту антивируса",
+        )
     return report
+
+
+def diagnostics(root: str | Path) -> list[tuple[str, str]]:
+    """Return ``(level, text)`` pairs: ok / warn / error / info."""
+    return [(item.level, item.text) for item in environment_checks(root)]

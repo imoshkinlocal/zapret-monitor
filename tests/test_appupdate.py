@@ -135,7 +135,6 @@ class DownloadTests(unittest.TestCase):
 
 class InstallHandoffTests(unittest.TestCase):
     def test_schedule_install_waits_for_pid_and_runs_setup(self):
-        release = appupdate._parse_release(_release_payload())
         with tempfile.TemporaryDirectory() as tmp, patch.object(
             appupdate.tempfile, "gettempdir", return_value=tmp
         ), patch.object(appupdate.subprocess, "Popen") as popen:

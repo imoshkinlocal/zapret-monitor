@@ -1,98 +1,30 @@
-"""Shared imports for the extracted UI modules."""
+"""Settings dialog and the maintenance windows it opens."""
 
 from __future__ import annotations
 
-import html
-import re
-import shutil
-import sys
-import threading
-import time
-import traceback
-from datetime import datetime, timedelta
-from pathlib import Path
-
-from PySide6.QtCore import QRectF, QSize, QThread, QTime, QTimer, Qt, Signal
-from PySide6.QtGui import (
-    QAction,
-    QColor,
-    QFont,
-    QIcon,
-    QImage,
-    QImageWriter,
-    QMovie,
-    QPainter,
-    QPixmap,
-)
+from PySide6.QtCore import QTime
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
-    QFrame,
     QGridLayout,
-    QGroupBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
-    QMainWindow,
-    QMenu,
-    QMessageBox,
-    QPlainTextEdit,
-    QProgressBar,
     QPushButton,
-    QRadioButton,
     QSpinBox,
-    QSplitter,
-    QSystemTrayIcon,
-    QTableWidget,
-    QTableWidgetItem,
     QTabWidget,
-    QTextEdit,
     QTimeEdit,
     QVBoxLayout,
     QWidget,
 )
 
-from core import (
-    config,
-    maintenance,
-    listmerge,
-    safeupdate,
-    results,
-    strategies,
-    testrunner,
-    versions,
-    winutil,
-)
-from ui.theme import apply_theme, set_tone, theme_colors
-from ui.delegates import ResultDelegate, SortableItem, StatusDelegate, ThemeItemDelegate
-from ui.components import NoticeBar, close_buttons, fit_window, scroll_page
-from ui.filters import StrategyFilters
-from ui.usage import UsageDialog
-from ui.listmerge import ListChangesDialog
-from ui import state as ui_state
-from ui.constants import (
-    APP_TITLE,
-    GREEN,
-    AMBER,
-    RED,
-    GRAY,
-    APP_DIR,
-    DEFAULT_ICON_PATH,
-    DEFAULT_GIF_PATH,
-    GIF_SIZE,
-    SNOOZE_HOURS,
-)
-from ui.timeutil import fmt_date, parse_iso, iso_now, parse_hhmm, human_delta
-from ui.icons import make_icon, make_gear_icon, window_icon, convert_to_ico
-from ui.worker import Worker
+from ui.theme import apply_theme
+from ui.components import scroll_page
+from ui.timeutil import parse_hhmm
 from ui.lists_dialog import ListsDialog
 from ui.maintenance_dialog import MaintenanceDialog
 from ui.strategy_help import StrategyHelpDialog
@@ -555,11 +487,10 @@ class SettingsDialog(QDialog):
 
         summary = QLabel(
             "<b>Что входит в обслуживание</b><br>"
-            "• IPSet: обновление с GitHub и режимы «список / заглушка / все адреса»<br>"
-            "• Hosts: блок zapret в системном файле hosts, удаление, сброс DNS<br>"
-            "• Игровой фильтр: TCP/UDP и диапазоны портов<br>"
-            "• Фейки: замена ACTIVE_DISCORD_UDP.bin и ACTIVE_GAME_UDP.bin<br>"
-            "• Диагностика: BFE, прокси, метки времени TCP и конфликтующие программы"
+            "• «Фильтры»: режимы IPSet, обновление списка, игровой фильтр и проверка обновлений zapret<br>"
+            "• «Hosts»: блок zapret, дополнительные записи, импорт и сброс DNS<br>"
+            "• «Фейки»: замена ACTIVE_DISCORD_UDP.bin и ACTIVE_GAME_UDP.bin<br>"
+            "• «Диагностика»: BFE, прокси, метки времени TCP, конфликтующие программы и проверка окружения"
         )
         summary.setObjectName("settingsHint")
         summary.setWordWrap(True)
@@ -644,3 +575,4 @@ class SettingsDialog(QDialog):
         data["full_check_days"] = self.full_days.value()
         data["full_check_time"] = self.full_time.time().toString("HH:mm")
         return data
+

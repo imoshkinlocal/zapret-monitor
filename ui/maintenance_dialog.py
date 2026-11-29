@@ -1,98 +1,37 @@
-"""Shared imports for the extracted UI modules."""
+"""Maintenance dialog: filters, hosts, fakes and diagnostics."""
 
 from __future__ import annotations
 
 import html
-import re
-import shutil
-import sys
-import threading
-import time
-import traceback
-from datetime import datetime, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, QThread, QTime, QTimer, Qt, Signal
-from PySide6.QtGui import (
-    QAction,
-    QColor,
-    QFont,
-    QIcon,
-    QImage,
-    QImageWriter,
-    QMovie,
-    QPainter,
-    QPixmap,
-)
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
-    QDialogButtonBox,
     QFileDialog,
-    QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
-    QMainWindow,
-    QMenu,
     QMessageBox,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
     QRadioButton,
-    QSpinBox,
-    QSplitter,
-    QSystemTrayIcon,
-    QTableWidget,
-    QTableWidgetItem,
     QTabWidget,
     QTextEdit,
-    QTimeEdit,
     QVBoxLayout,
     QWidget,
 )
 
-from core import (
-    config,
-    maintenance,
-    listmerge,
-    safeupdate,
-    results,
-    strategies,
-    testrunner,
-    versions,
-    winutil,
-)
-from ui.theme import apply_theme, set_tone, theme_colors
-from ui.delegates import ResultDelegate, SortableItem, StatusDelegate, ThemeItemDelegate
+from core import maintenance, winutil
+from ui.theme import theme_colors
 from ui.components import NoticeBar, close_buttons, fit_window, scroll_page
-from ui.filters import StrategyFilters
-from ui.usage import UsageDialog
-from ui.listmerge import ListChangesDialog
-from ui import state as ui_state
-from ui.constants import (
-    APP_TITLE,
-    GREEN,
-    AMBER,
-    RED,
-    GRAY,
-    APP_DIR,
-    DEFAULT_ICON_PATH,
-    DEFAULT_GIF_PATH,
-    GIF_SIZE,
-    SNOOZE_HOURS,
-)
-from ui.timeutil import fmt_date, parse_iso, iso_now, parse_hhmm, human_delta
-from ui.icons import make_icon, make_gear_icon, window_icon, convert_to_ico
-from ui.worker import Worker
+from ui.envcheck import EnvironmentDialog
+from ui.hosts_preview import HostsPreviewDialog
 
 
 class MaintenanceDialog(QDialog):
@@ -501,6 +440,20 @@ class MaintenanceDialog(QDialog):
         if not self._hosts_payload:
             return
         try:
+            current = maintenance.read_hosts()
+            proposed = maintenance.merged_hosts_text(
+                self._hosts_payload, extra=self.extra_hosts_edit.toPlainText()
+            )
+        except maintenance.MaintenanceError as exc:
+            self._hosts_error(exc)
+            return
+        if proposed == current:
+            self.notice.show_message("Hosts", "Изменений нет, файл уже актуален.")
+            return
+        preview = HostsPreviewDialog(current, proposed, parent=self)
+        if preview.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
             maintenance.save_extra_hosts(self.extra_hosts_edit.toPlainText())
             maintenance.apply_hosts(self._hosts_payload)
         except maintenance.MaintenanceError as exc:
@@ -515,23 +468,34 @@ class MaintenanceDialog(QDialog):
         self.notice.show_message("Hosts", "Hosts обновлён.")
 
     def _remove_hosts(self) -> None:
-        answer = QMessageBox.question(
-            self,
-            "Hosts",
-            "Удалить блок zapret из hosts?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        try:
+            current = maintenance.read_hosts()
+            proposed = maintenance.hosts_without_block_text()
+        except maintenance.MaintenanceError as exc:
+            self._hosts_error(exc)
+            return
+        if proposed == current:
+            self.notice.show_message("Hosts", "Блока zapret в hosts не было.")
+            return
+        preview = HostsPreviewDialog(
+            current,
+            proposed,
+            title="Удаление блока zapret",
+            accept_label="Удалить блок",
+            note="Проверьте, какие строки исчезнут из hosts. Остальные записи "
+            "останутся на месте.",
+            parent=self,
         )
-        if answer != QMessageBox.StandardButton.Yes:
+        if preview.exec() != QDialog.DialogCode.Accepted:
             return
         try:
-            removed = maintenance.remove_hosts_block()
+            maintenance.remove_hosts_block()
         except maintenance.MaintenanceError as exc:
             self._hosts_error(exc)
             return
         maintenance.flush_dns()
         self._refresh_hosts_status()
-        if not removed:
-            self.notice.show_message("Hosts", "Блока zapret в hosts не было.")
+        self.notice.show_message("Hosts", "Блок zapret удалён, кэш DNS сброшен.")
 
     def _open_hosts(self) -> None:
         import subprocess
@@ -660,12 +624,20 @@ class MaintenanceDialog(QDialog):
         run_button.setObjectName("primary")
         run_button.clicked.connect(self._run_diagnostics)
         row.addWidget(run_button)
+        environment = QPushButton("Проверка окружения…")
+        environment.clicked.connect(self._open_environment)
+        row.addWidget(environment)
         timestamps = QPushButton("Включить метки времени TCP")
         timestamps.clicked.connect(self._enable_timestamps)
         row.addWidget(timestamps)
         row.addStretch(1)
         layout.addLayout(row)
         return page
+
+    def _open_environment(self) -> None:
+        dialog = EnvironmentDialog(self._root, self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _run_diagnostics(self) -> None:
         self._diagnostic_report = maintenance.diagnostics(self._root)
@@ -701,3 +673,4 @@ class MaintenanceDialog(QDialog):
                 "Диагностика",
                 "Не удалось включить метки времени TCP.\n" + output,
             )
+

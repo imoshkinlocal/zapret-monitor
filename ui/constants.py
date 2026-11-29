@@ -1,7 +1,5 @@
 """Application title, palette accents and default asset paths."""
 
-from pathlib import Path
-
 from core import winutil
 
 APP_TITLE = "Zapret Monitor"

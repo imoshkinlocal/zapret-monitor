@@ -10,9 +10,9 @@ from unittest.mock import patch
 if sys.platform != "win32":
     sys.modules.setdefault("winreg", types.ModuleType("winreg"))
 
-import app
-from core import winutil
-from unittest.mock import Mock
+from PySide6.QtWidgets import QMessageBox
+from core import config, testrunner, versions, winutil
+from ui.main_window import MainWindow
 
 
 class ServiceBinaryTests(unittest.TestCase):
@@ -145,14 +145,14 @@ class ServiceRepairTests(unittest.TestCase):
             calls.append((root, name))
 
         with patch.object(
-            app.winutil, "service_needs_reinstall", return_value=True
+            winutil, "service_needs_reinstall", return_value=True
         ), patch.object(
-            app.winutil,
+            winutil,
             "service_binary",
             return_value=Path(r"C:\zapret\bin\winws.exe"),
-        ), patch.object(app.testrunner, "install_strategy", side_effect=install):
-            note = app.MainWindow._repair_service_binary(window)
-            again = app.MainWindow._repair_service_binary(window)
+        ), patch.object(testrunner, "install_strategy", side_effect=install):
+            note = MainWindow._repair_service_binary(window)
+            again = MainWindow._repair_service_binary(window)
 
         self.assertIn("winws.exe", note)
         self.assertEqual(again, "")
@@ -160,32 +160,32 @@ class ServiceRepairTests(unittest.TestCase):
 
     def test_repair_skipped_without_admin(self):
         window = FakeWindow(admin=False)
-        with patch.object(app.winutil, "service_needs_reinstall") as needs, patch.object(
-            app.testrunner, "install_strategy"
+        with patch.object(winutil, "service_needs_reinstall") as needs, patch.object(
+            testrunner, "install_strategy"
         ) as install:
-            self.assertEqual(app.MainWindow._repair_service_binary(window), "")
+            self.assertEqual(MainWindow._repair_service_binary(window), "")
         needs.assert_not_called()
         install.assert_not_called()
 
     def test_repair_skipped_without_strategy(self):
         window = FakeWindow(strategy="")
-        with patch.object(app.winutil, "service_needs_reinstall") as needs, patch.object(
-            app.testrunner, "install_strategy"
+        with patch.object(winutil, "service_needs_reinstall") as needs, patch.object(
+            testrunner, "install_strategy"
         ) as install:
-            self.assertEqual(app.MainWindow._repair_service_binary(window), "")
+            self.assertEqual(MainWindow._repair_service_binary(window), "")
         needs.assert_not_called()
         install.assert_not_called()
 
     def test_repair_reports_failure(self):
         window = FakeWindow()
         with patch.object(
-            app.winutil, "service_needs_reinstall", return_value=True
+            winutil, "service_needs_reinstall", return_value=True
         ), patch.object(
-            app.winutil, "service_binary", return_value=None
+            winutil, "service_binary", return_value=None
         ), patch.object(
-            app.testrunner, "install_strategy", side_effect=RuntimeError("boom")
+            testrunner, "install_strategy", side_effect=RuntimeError("boom")
         ):
-            note = app.MainWindow._repair_service_binary(window)
+            note = MainWindow._repair_service_binary(window)
         self.assertIn("boom", note)
         self.assertIn("не удалось", note)
 
@@ -206,12 +206,12 @@ class UpdateTagBookkeepingTests(unittest.TestCase):
         data = {
             "error": "Проверка не удалась",
             "outcome": types.SimpleNamespace(mode="zip", version="2.0.0-rc2", list_conflicts=[]),
-            "info": app.versions.UpdateInfo("1.10.4", "2.0.0-rc2", True),
+            "info": versions.UpdateInfo("1.10.4", "2.0.0-rc2", True),
         }
-        with patch.object(app.QMessageBox, "warning"), patch.object(
-            app.config, "save_config"
+        with patch.object(QMessageBox, "warning"), patch.object(
+            config, "save_config"
         ) as save:
-            app.MainWindow._update_finished(window, data)
+            MainWindow._update_finished(window, data)
         self.assertEqual(window.cfg["installed_release_tag"], "2.0.0-rc2")
         save.assert_called()
 
@@ -220,12 +220,12 @@ class UpdateTagBookkeepingTests(unittest.TestCase):
         data = {
             "error": "Не удалось остановить службу",
             "outcome": None,
-            "info": app.versions.UpdateInfo("1.10.4", "2.0.0-rc2", True),
+            "info": versions.UpdateInfo("1.10.4", "2.0.0-rc2", True),
         }
-        with patch.object(app.QMessageBox, "warning"), patch.object(
-            app.config, "save_config"
+        with patch.object(QMessageBox, "warning"), patch.object(
+            config, "save_config"
         ) as save:
-            app.MainWindow._update_finished(window, data)
+            MainWindow._update_finished(window, data)
         self.assertEqual(window.cfg["installed_release_tag"], "1.10.4")
         save.assert_not_called()
 

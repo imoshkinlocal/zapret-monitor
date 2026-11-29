@@ -20,17 +20,43 @@ if sys.platform != "win32":
     sys.modules.setdefault("winreg", types.ModuleType("winreg"))
     sys.modules.setdefault("core.sysmon", types.ModuleType("core.sysmon"))
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
+import core
+from PySide6.QtCore import QCoreApplication, QEvent, QTimer, Qt
 from PySide6.QtGui import QAction, QColor, QPalette
-from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QMessageBox, QScrollArea, QSystemTrayIcon
-
-import app
-from core import config, results
-from ui.theme import COLORS, apply_theme, theme_colors
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QMainWindow,
+    QMessageBox,
+    QScrollArea,
+    QSystemTrayIcon,
+)
+from core import (
+    appupdate,
+    config,
+    listmerge,
+    logging_setup,
+    maintenance,
+    results,
+    safeupdate,
+    strategies,
+    versions,
+    winutil,
+)
 from ui import state as ui_state
+from ui.envcheck import EnvironmentDialog
+from ui.hosts_preview import HostsPreviewDialog
+from ui.listmerge import ListChangesDialog
+from ui.lists_dialog import ListsDialog
+from ui.main_window import MainWindow
+from ui.maintenance_dialog import MaintenanceDialog
+from ui.settings_dialog import SettingsDialog
+from ui.strategy_help import StrategyHelpDialog
+from ui.theme import COLORS, apply_theme, theme_colors
+from ui.usage import UsageDialog
 
 
-class PreviewWindow(app.MainWindow):
+class PreviewWindow(MainWindow):
     """Build real widgets but never start workers, timers or the service watcher."""
 
     def __init__(self, root):
@@ -99,7 +125,7 @@ class InterfaceTests(unittest.TestCase):
             # Never let a test run rewrite the real user config or history.
             patch.object(config, "save_config"),
             patch.object(config, "append_history"),
-            patch.object(app.strategies, "strategy_names", return_value=self.names),
+            patch.object(strategies, "strategy_names", return_value=self.names),
             patch.object(results, "latest_snapshots", side_effect=lambda *a: self.snapshots),
         ]
         for item in patches:
@@ -181,7 +207,7 @@ class InterfaceTests(unittest.TestCase):
 
     def test_missing_folder_has_actionable_state(self):
         self.window.root = self.root / "does-not-exist"
-        with patch.object(app.winutil, "service_state") as service:
+        with patch.object(winutil, "service_state") as service:
             self.window.refresh_status()
         service.assert_not_called()
         self.assertIn("Укажите папку", self.window.lbl_service.text())
@@ -196,14 +222,14 @@ class InterfaceTests(unittest.TestCase):
              patch.object(self.window, "_start_task") as task:
             self.window.disable_strategy()
         work = task.call_args.args[1]
-        with patch.object(app.winutil, "stop_service", return_value=True) as stop, \
-             patch.object(app.winutil, "winws_running", side_effect=[True, False]), \
-             patch.object(app.winutil, "kill_winws") as kill:
+        with patch.object(winutil, "stop_service", return_value=True) as stop, \
+             patch.object(winutil, "winws_running", side_effect=[True, False]), \
+             patch.object(winutil, "kill_winws") as kill:
             work(lambda text: None, None)
             stop.assert_called_once()
             kill.assert_called_once()
-        with patch.object(app.winutil, "stop_service", return_value=False), \
-             patch.object(app.winutil, "kill_winws") as kill:
+        with patch.object(winutil, "stop_service", return_value=False), \
+             patch.object(winutil, "kill_winws") as kill:
             with self.assertRaises(RuntimeError):
                 work(lambda text: None, None)
             kill.assert_not_called()
@@ -272,9 +298,9 @@ class InterfaceTests(unittest.TestCase):
         with patch.object(
             QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
         ) as ask, patch.object(
-            app.winutil, "service_state", return_value="RUNNING"
+            winutil, "service_state", return_value="RUNNING"
         ), patch.object(
-            app.winutil, "stop_service", return_value=True
+            winutil, "stop_service", return_value=True
         ) as stop, patch.object(
             self.window, "_show_window"
         ), patch.object(
@@ -289,9 +315,9 @@ class InterfaceTests(unittest.TestCase):
         with patch.object(
             QMessageBox, "question", return_value=QMessageBox.StandardButton.No
         ), patch.object(
-            app.winutil, "service_state", return_value="RUNNING"
+            winutil, "service_state", return_value="RUNNING"
         ), patch.object(
-            app.winutil, "stop_service"
+            winutil, "stop_service"
         ) as stop, patch.object(
             self.window, "_show_window"
         ), patch.object(
@@ -305,9 +331,9 @@ class InterfaceTests(unittest.TestCase):
         with patch.object(
             QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
         ), patch.object(QMessageBox, "warning") as warning, patch.object(
-            app.winutil, "service_state", return_value="RUNNING"
+            winutil, "service_state", return_value="RUNNING"
         ), patch.object(
-            app.winutil, "stop_service", return_value=False
+            winutil, "stop_service", return_value=False
         ), patch.object(
             self.window, "_show_window"
         ), patch.object(
@@ -324,7 +350,7 @@ class InterfaceTests(unittest.TestCase):
             self.window._update_finished({
                 "error": "Проверка не удалась",
                 "outcome": types.SimpleNamespace(mode="zip", version="v2", list_conflicts=[]),
-                "info": app.versions.UpdateInfo("v1", "v2", True),
+                "info": versions.UpdateInfo("v1", "v2", True),
             })
         warning.assert_called_once()
         text = warning.call_args.args[2]
@@ -339,7 +365,7 @@ class InterfaceTests(unittest.TestCase):
             self.window._update_finished({
                 "error": "Не удалось остановить службу",
                 "outcome": None,
-                "info": app.versions.UpdateInfo("v1", "v2", True),
+                "info": versions.UpdateInfo("v1", "v2", True),
             })
         text = warning.call_args.args[2]
         self.assertIn("не завершено", text)
@@ -348,7 +374,7 @@ class InterfaceTests(unittest.TestCase):
     def test_usage_dialog_renders_in_both_themes(self):
         for mode in ("dark", "light"):
             apply_theme(self.qt, mode)
-            dialog = app.UsageDialog(self.window)
+            dialog = UsageDialog(self.window)
             dialog.show()
             self.qt.processEvents()
             self.assertFalse(dialog.grab().isNull())
@@ -365,12 +391,12 @@ class InterfaceTests(unittest.TestCase):
         path = folder / "list-general.txt"
         path.write_bytes(b"local.example\n")
         state = {"version": 1, "files": {"lists/list-general.txt": {
-            "base": None, "pending": app.listmerge.encode(b"upstream.example\n"),
+            "base": None, "pending": listmerge.encode(b"upstream.example\n"),
             "reason": "Нет подтверждённой исходной версии списка",
         }}}
         for mode in ("light", "dark"):
             apply_theme(self.qt, mode)
-            dialog = app.ListChangesDialog(self.root, state, self.window)
+            dialog = ListChangesDialog(self.root, state, self.window)
             dialog.show()
             self.qt.processEvents()
             self.assertIn("local.example", dialog.local.toPlainText())
@@ -387,9 +413,9 @@ class InterfaceTests(unittest.TestCase):
         self.window.cfg["full_check_after_update"] = False
         with patch.object(self.window, "_save_ui_state"), \
              patch.object(self.window, "_start_task") as task:
-            self.window.start_update(app.versions.UpdateInfo("v1", "v2", True))
+            self.window.start_update(versions.UpdateInfo("v1", "v2", True))
         self.assertFalse(task.call_args.kwargs["cancellable"])
-        with patch.object(app.safeupdate, "update", return_value={}) as update:
+        with patch.object(safeupdate, "update", return_value={}) as update:
             data = task.call_args.args[1](lambda text: None, None)
         self.assertEqual(data["info"].remote, "v2")
         self.assertFalse(update.call_args.kwargs["full_check"])
@@ -399,7 +425,7 @@ class InterfaceTests(unittest.TestCase):
         self.window._update_active = False
 
     def test_update_options_round_trip(self):
-        dialog = app.SettingsDialog(dict(config.DEFAULTS), self.window)
+        dialog = SettingsDialog(dict(config.DEFAULTS), self.window)
         self.addCleanup(dialog.deleteLater)
         self.assertTrue(dialog.refresh_network_lists.isChecked())
         dialog.refresh_network_lists.setChecked(False)
@@ -412,7 +438,7 @@ class InterfaceTests(unittest.TestCase):
         result = results.TestResult(Path("fixture.txt"), best=self.names[0],
                                     scores={self.names[0]: results.StrategyScore(ok=10)})
         data = {
-            "info": app.versions.UpdateInfo("v1", "v2", True),
+            "info": versions.UpdateInfo("v1", "v2", True),
             "run": types.SimpleNamespace(result=result), "full_check": False,
             "old_strategy": self.names[0], "old_exists": True, "was_running": True,
             "network_lists_refreshed": True,
@@ -431,7 +457,7 @@ class InterfaceTests(unittest.TestCase):
         result = results.TestResult(Path("fixture.txt"), best=self.names[0],
                                     scores={self.names[0]: results.StrategyScore(ok=10)})
         data = {
-            "info": app.versions.UpdateInfo("v1", "v2", True),
+            "info": versions.UpdateInfo("v1", "v2", True),
             "run": types.SimpleNamespace(result=result), "full_check": False,
             "old_strategy": self.names[0], "old_exists": True, "was_running": True,
             "network_lists_refreshed": False,
@@ -465,7 +491,7 @@ class InterfaceTests(unittest.TestCase):
 
     def test_settings_round_trip_and_service_dependencies(self):
         cfg = dict(config.DEFAULTS, quick_check_hours=7, watch_service=False, custom_gif="custom.gif")
-        dialog = app.SettingsDialog(cfg)
+        dialog = SettingsDialog(cfg)
         self.addCleanup(dialog.deleteLater)
         self.addCleanup(dialog.close)
         self.assertEqual(dialog.result_settings(), cfg)
@@ -481,7 +507,7 @@ class InterfaceTests(unittest.TestCase):
     def test_settings_child_dialogs_are_imported(self):
         from ui import settings_dialog as module
 
-        dialog = app.SettingsDialog(dict(config.DEFAULTS), self.window)
+        dialog = SettingsDialog(dict(config.DEFAULTS), self.window)
         self.addCleanup(dialog.deleteLater)
         self.addCleanup(dialog.close)
         dialog.path_edit.setText(str(self.root))
@@ -517,7 +543,7 @@ class InterfaceTests(unittest.TestCase):
         self.qt.processEvents()
         if output:
             self.window.grab().save(str(Path(output) / "operation.png"))
-        dialog = app.SettingsDialog(dict(config.DEFAULTS), self.window)
+        dialog = SettingsDialog(dict(config.DEFAULTS), self.window)
         dialog.show()
         for index in range(dialog.tabs.count()):
             dialog.tabs.setCurrentIndex(index)
@@ -569,7 +595,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertLess(background.lightness(), 40)
         self.assertGreater(accent.red(), accent.green())
         self.assertGreater(accent.red(), accent.blue())
-        dialog = app.SettingsDialog(dict(config.DEFAULTS), self.window)
+        dialog = SettingsDialog(dict(config.DEFAULTS), self.window)
         self.addCleanup(dialog.deleteLater)
         index = dialog.theme_combo.findData("dark")
         self.assertEqual(dialog.theme_combo.itemText(index), "Красно-чёрная")
@@ -589,7 +615,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(manager.mode, "dark")
 
     def test_theme_preview_cancel_and_save(self):
-        dialog = app.SettingsDialog(dict(config.DEFAULTS), self.window)
+        dialog = SettingsDialog(dict(config.DEFAULTS), self.window)
         self.addCleanup(dialog.deleteLater)
         dialog.theme_combo.setCurrentIndex(dialog.theme_combo.findData("light"))
         self.assertEqual(theme_colors(), COLORS["light"])
@@ -633,15 +659,15 @@ class InterfaceTests(unittest.TestCase):
         cfg = dict(config.DEFAULTS, zapret_dir=str(self.root), theme="light",
                    ui_state=ui_state.capture(self.window))
         with patch.object(config, "load_config", return_value=cfg), \
-             patch.object(app.MainWindow, "_build_tray", lambda window: setattr(window, "tray", QSystemTrayIcon(window))), \
-             patch.object(app.MainWindow, "_setup_timer"), \
-             patch.object(app.MainWindow, "_setup_scheduler"), \
-             patch.object(app.MainWindow, "_setup_watcher"), \
-             patch.object(app.winutil, "installed_strategy", return_value=self.names[0]), \
-             patch.object(app.winutil, "service_state", return_value="RUNNING"), \
-             patch.object(app.winutil, "winws_running", return_value=True), \
-             patch.object(app.QTimer, "singleShot"):
-            window = app.MainWindow(admin=True)
+             patch.object(MainWindow, "_build_tray", lambda window: setattr(window, "tray", QSystemTrayIcon(window))), \
+             patch.object(MainWindow, "_setup_timer"), \
+             patch.object(MainWindow, "_setup_scheduler"), \
+             patch.object(MainWindow, "_setup_watcher"), \
+             patch.object(winutil, "installed_strategy", return_value=self.names[0]), \
+             patch.object(winutil, "service_state", return_value="RUNNING"), \
+             patch.object(winutil, "winws_running", return_value=True), \
+             patch.object(QTimer, "singleShot"):
+            window = MainWindow(admin=True)
         self.assertEqual(theme_colors(), COLORS["light"])
         self.assertEqual(window.strat_table.columnWidth(1), 230)
         self.qt.aboutToQuit.disconnect(window._save_ui_state)
@@ -653,7 +679,7 @@ class InterfaceTests(unittest.TestCase):
         folder.mkdir()
         file = folder / "list-general-user.txt"
         file.write_text("example.org\n", encoding="utf-8")
-        dialog = app.ListsDialog(str(self.root), self.window)
+        dialog = ListsDialog(str(self.root), self.window)
         self.addCleanup(dialog.deleteLater)
         dialog.editor.setPlainText("changed.example\n")
         with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel):
@@ -690,7 +716,7 @@ class InterfaceTests(unittest.TestCase):
              patch.object(self.window, "_mark_quick_done"), \
              patch.object(QMessageBox, "information") as info, \
              patch.object(QMessageBox, "warning") as warning:
-            self.window._update_checked(app.versions.UpdateInfo("v1", "v1", False), silent=False)
+            self.window._update_checked(versions.UpdateInfo("v1", "v1", False), silent=False)
             self.assertIn("Обновлений нет", self.window.notice.text.text())
             self.window._quick_finished({
                 "run": types.SimpleNamespace(result=None), "name": self.names[0],
@@ -708,11 +734,11 @@ class InterfaceTests(unittest.TestCase):
     def test_auxiliary_windows_render_in_both_themes(self):
         (self.root / "lists").mkdir()
         (self.root / "lists" / "list-general-user.txt").write_text("example.org\n", encoding="utf-8")
-        with patch.object(app.maintenance, "read_extra_hosts", return_value=""), \
-             patch.object(app.maintenance, "hosts_state", return_value="current"):
-            dialogs = [app.ListsDialog(str(self.root), self.window),
-                       app.StrategyHelpDialog(str(self.root), self.window),
-                       app.MaintenanceDialog(str(self.root), self.window)]
+        with patch.object(maintenance, "read_extra_hosts", return_value=""), \
+             patch.object(maintenance, "hosts_state", return_value="current"):
+            dialogs = [ListsDialog(str(self.root), self.window),
+                       StrategyHelpDialog(str(self.root), self.window),
+                       MaintenanceDialog(str(self.root), self.window)]
             maintenance_dialog = dialogs[2]
             maintenance_dialog._diagnostic_report = [("ok", "Служба работает"), ("warn", "Проверить hosts")]
             for mode in ("light", "dark"):
@@ -731,7 +757,7 @@ class InterfaceTests(unittest.TestCase):
                     self.assertIsInstance(maintenance_dialog.tabs.widget(index), QScrollArea)
                     if output:
                         maintenance_dialog.grab().save(str(Path(output) / f"{mode}-maintenance-{index}.png"))
-                settings = app.SettingsDialog(dict(config.DEFAULTS, theme=mode), self.window)
+                settings = SettingsDialog(dict(config.DEFAULTS, theme=mode), self.window)
                 settings.show()
                 for index in range(settings.tabs.count()):
                     settings.tabs.setCurrentIndex(index)
@@ -751,11 +777,11 @@ class InterfaceTests(unittest.TestCase):
                 dialog.deleteLater()
 
     def test_monitor_update_notification_is_quiet_at_startup(self):
-        release = app.appupdate.MonitorRelease(
+        release = appupdate.MonitorRelease(
             tag="v1.1.0",
             html_url="https://example.invalid/v1.1.0",
         )
-        update = app.appupdate.MonitorUpdate(
+        update = appupdate.MonitorUpdate(
             local="1.0.8", remote="1.1.0", available=True, release=release
         )
         self.window._monitor_check_silent = True
@@ -769,7 +795,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertIn("1.1.0", self.window.log.toPlainText())
 
     def test_manual_monitor_check_reports_latest_version(self):
-        update = app.appupdate.MonitorUpdate(
+        update = appupdate.MonitorUpdate(
             local="1.1.0", remote="1.1.0", available=False
         )
         self.window._monitor_check_silent = False
@@ -787,22 +813,22 @@ class InterfaceTests(unittest.TestCase):
         notify.assert_called_once()
 
     def test_diagnostics_text_includes_version_and_log(self):
-        with patch.object(app.logging_setup, "tail", return_value="line one"):
+        with patch.object(logging_setup, "tail", return_value="line one"):
             text = self.window._diagnostics_text()
-        self.assertIn(app.core.__version__, text)
+        self.assertIn(core.__version__, text)
         self.assertIn(str(self.root), text)
         self.assertIn("line one", text)
 
 
     def test_hosts_permission_error_offers_elevated_restart(self):
-        with patch.object(app.maintenance, "read_extra_hosts", return_value=""), \
-             patch.object(app.maintenance, "hosts_state", return_value="current"):
-            dialog = app.MaintenanceDialog(str(self.root), self.window)
+        with patch.object(maintenance, "read_extra_hosts", return_value=""), \
+             patch.object(maintenance, "hosts_state", return_value="current"):
+            dialog = MaintenanceDialog(str(self.root), self.window)
         self.addCleanup(dialog.deleteLater)
-        error = app.maintenance.HostsPermissionError("Нет прав на запись hosts.")
-        with patch.object(app.maintenance.winutil, "is_admin", return_value=False), \
+        error = maintenance.HostsPermissionError("Нет прав на запись hosts.")
+        with patch.object(maintenance.winutil, "is_admin", return_value=False), \
              patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
-             patch.object(app.maintenance.winutil, "relaunch_as_admin", return_value=True), \
+             patch.object(maintenance.winutil, "relaunch_as_admin", return_value=True), \
              patch.object(QApplication, "quit") as quit_app, \
              patch.object(QMessageBox, "warning") as warning:
             dialog._hosts_error(error)
@@ -810,17 +836,103 @@ class InterfaceTests(unittest.TestCase):
         warning.assert_not_called()
 
     def test_open_hosts_elevates_notepad_without_write_access(self):
-        with patch.object(app.maintenance, "read_extra_hosts", return_value=""), \
-             patch.object(app.maintenance, "hosts_state", return_value="current"):
-            dialog = app.MaintenanceDialog(str(self.root), self.window)
+        with patch.object(maintenance, "read_extra_hosts", return_value=""), \
+             patch.object(maintenance, "hosts_state", return_value="current"):
+            dialog = MaintenanceDialog(str(self.root), self.window)
         self.addCleanup(dialog.deleteLater)
-        with patch.object(app.maintenance, "hosts_writable", return_value=False), \
-             patch.object(app.maintenance.winutil, "is_admin", return_value=False), \
-             patch.object(app.maintenance.winutil, "run_elevated", return_value=True) as elevated, \
+        with patch.object(maintenance, "hosts_writable", return_value=False), \
+             patch.object(maintenance.winutil, "is_admin", return_value=False), \
+             patch.object(maintenance.winutil, "run_elevated", return_value=True) as elevated, \
              patch("subprocess.Popen") as popen:
             dialog._open_hosts()
-        elevated.assert_called_once_with("notepad.exe", [str(app.maintenance.HOSTS_PATH)])
+        elevated.assert_called_once_with("notepad.exe", [str(maintenance.HOSTS_PATH)])
         popen.assert_not_called()
+
+    def test_environment_dialog_shows_problems_before_successes(self):
+        items = [
+            maintenance.CheckItem("ok", "Права администратора есть"),
+            maintenance.CheckItem(
+                "error", "BFE не запущен", "Без него не выйдет", "Запустите BFE"
+            ),
+            maintenance.CheckItem("warn", "Не найден curl", action="Установите curl"),
+        ]
+        with patch.object(QTimer, "singleShot"), \
+             patch.object(maintenance, "environment_checks", return_value=items):
+            dialog = EnvironmentDialog(str(self.root), self.window)
+            dialog._run()
+        self.addCleanup(dialog.deleteLater)
+        body = dialog.text.toHtml()
+        self.assertLess(body.index("Что не так"), body.index("Остальное в порядке"))
+        self.assertIn("Запустите BFE", dialog.report_text())
+        self.assertIn("[x] BFE не запущен", dialog.report_text())
+        self.assertIn("ошибку", dialog.summary.text())
+
+    def test_environment_dialog_reports_clean_state(self):
+        items = [maintenance.CheckItem("ok", "Служба zapret работает")]
+        with patch.object(QTimer, "singleShot"), \
+             patch.object(maintenance, "environment_checks", return_value=items):
+            dialog = EnvironmentDialog(str(self.root), self.window)
+            dialog._run()
+        self.addCleanup(dialog.deleteLater)
+        self.assertIn("Всё в порядке", dialog.summary.text())
+        self.assertNotIn("Что не так", dialog.text.toHtml())
+
+    def test_hosts_preview_shows_diff_and_accepts(self):
+        current = "127.0.0.1 localhost\n1.1.1.1 old.site\n"
+        proposed = "127.0.0.1 localhost\n2.2.2.2 new.site\n"
+        dialog = HostsPreviewDialog(current, proposed, parent=self.window)
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.before.toPlainText(), current)
+        self.assertEqual(dialog.after.toPlainText(), proposed)
+        self.assertIn("-1.1.1.1 old.site", dialog.diff.toPlainText())
+        self.assertIn("+2.2.2.2 new.site", dialog.diff.toPlainText())
+        dialog.accept_button.click()
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+
+    def test_apply_hosts_waits_for_the_preview(self):
+        with patch.object(maintenance, "read_extra_hosts", return_value=""), \
+             patch.object(maintenance, "hosts_state", return_value="current"):
+            dialog = MaintenanceDialog(str(self.root), self.window)
+        self.addCleanup(dialog.deleteLater)
+        dialog._hosts_payload = "2.2.2.2 new.site"
+        with patch.object(maintenance, "read_hosts", return_value="old\n"), \
+             patch.object(maintenance, "merged_hosts_text", return_value="new\n"), \
+             patch.object(maintenance, "save_extra_hosts"), \
+             patch.object(maintenance, "apply_hosts") as apply_hosts, \
+             patch.object(maintenance, "flush_dns"), \
+             patch.object(maintenance, "hosts_state", return_value="current"), \
+             patch.object(
+                 HostsPreviewDialog, "exec", return_value=QDialog.DialogCode.Rejected
+             ):
+            dialog._apply_hosts()
+        apply_hosts.assert_not_called()
+
+        with patch.object(maintenance, "read_hosts", return_value="old\n"), \
+             patch.object(maintenance, "merged_hosts_text", return_value="new\n"), \
+             patch.object(maintenance, "save_extra_hosts") as save_extra, \
+             patch.object(maintenance, "apply_hosts") as apply_hosts, \
+             patch.object(maintenance, "flush_dns"), \
+             patch.object(maintenance, "hosts_state", return_value="current"), \
+             patch.object(
+                 HostsPreviewDialog, "exec", return_value=QDialog.DialogCode.Accepted
+             ):
+            dialog._apply_hosts()
+        save_extra.assert_called_once()
+        apply_hosts.assert_called_once_with("2.2.2.2 new.site")
+
+    def test_apply_hosts_skips_unchanged_file(self):
+        with patch.object(maintenance, "read_extra_hosts", return_value=""), \
+             patch.object(maintenance, "hosts_state", return_value="current"):
+            dialog = MaintenanceDialog(str(self.root), self.window)
+        self.addCleanup(dialog.deleteLater)
+        dialog._hosts_payload = "2.2.2.2 new.site"
+        with patch.object(maintenance, "read_hosts", return_value="same\n"), \
+             patch.object(maintenance, "merged_hosts_text", return_value="same\n"), \
+             patch.object(maintenance, "apply_hosts") as apply_hosts, \
+             patch.object(HostsPreviewDialog, "exec") as preview:
+            dialog._apply_hosts()
+        preview.assert_not_called()
+        apply_hosts.assert_not_called()
 
 
 if __name__ == "__main__":
