@@ -128,6 +128,8 @@ class MainWindow(QMainWindow):
             QApplication.instance(),
             self.cfg.get("theme", "dark"),
             self.cfg.get("accent_color", ""),
+            self.cfg.get("ui_scale", 100),
+            self.cfg.get("tint_strength", 100),
         )
         theme_manager.changed.connect(self._theme_changed)
         self._theme_changed()
@@ -675,6 +677,8 @@ class MainWindow(QMainWindow):
             QApplication.instance(),
             self.cfg.get("theme", "dark"),
             self.cfg.get("accent_color", ""),
+            self.cfg.get("ui_scale", 100),
+            self.cfg.get("tint_strength", 100),
         )
         self.setWindowIcon(window_icon(self._icon_path()))
         self._reload_gif()

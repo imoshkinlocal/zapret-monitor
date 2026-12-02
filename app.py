@@ -27,6 +27,8 @@ def main() -> int:
         app,
         settings.get("theme", "dark"),
         settings.get("accent_color", ""),
+        settings.get("ui_scale", 100),
+        settings.get("tint_strength", 100),
     )
 
     if not winutil.is_admin():

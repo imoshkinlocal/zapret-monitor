@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSlider,
     QSpinBox,
     QTabWidget,
     QTimeEdit,
@@ -22,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.color_wheel import ColorWheel
+from ui.color_wheel import AccentSwatches, ColorWheel
 from ui.theme import apply_theme
 from ui.components import scroll_page
 from ui.timeutil import parse_hhmm
@@ -41,9 +42,13 @@ class SettingsDialog(QDialog):
             QApplication.instance(),
             settings.get("theme", "dark"),
             settings.get("accent_color", ""),
+            settings.get("ui_scale", 100),
+            settings.get("tint_strength", 100),
         )
         self._original_theme_mode = self._theme_manager.mode
         self._original_accent = self._theme_manager.accent
+        self._original_scale = self._theme_manager.scale
+        self._original_tint = self._theme_manager.tint
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 14, 16, 12)
@@ -367,6 +372,12 @@ class SettingsDialog(QDialog):
         self.accent_value.setObjectName("sub")
         self.accent_value.setMinimumWidth(96)
         accent_side.addWidget(self.accent_value)
+        self.swatches = AccentSwatches(self._theme_manager.accent or self._theme_manager.default_accent)
+        self.swatches.setToolTip("Готовые цвета; точный выбор на круге")
+        self.swatches.colorPicked.connect(
+            lambda color: self.color_wheel.set_color(color, emit=True)
+        )
+        accent_side.addWidget(self.swatches)
         reset_row = QHBoxLayout()
         reset_row.setSpacing(0)
         self.accent_reset = QPushButton("Стандартный")
@@ -378,6 +389,38 @@ class SettingsDialog(QDialog):
         accent_side.addStretch(1)
         accent_row.addLayout(accent_side, 1)
         appearance_layout.addLayout(accent_row)
+
+        scale_row = QHBoxLayout()
+        scale_row.addWidget(QLabel("Масштаб интерфейса:"))
+        self.scale_spin = QSpinBox()
+        self.scale_spin.setRange(90, 130)
+        self.scale_spin.setSingleStep(5)
+        self.scale_spin.setSuffix(" %")
+        self.scale_spin.setValue(int(self._settings.get("ui_scale", 100)))
+        self.scale_spin.setAccessibleName("Масштаб интерфейса")
+        self.scale_spin.setToolTip("Размер шрифта и элементов окна")
+        self.scale_spin.valueChanged.connect(self._preview_scale)
+        scale_row.addWidget(self.scale_spin)
+        scale_row.addStretch(1)
+        appearance_layout.addLayout(scale_row)
+
+        tint_row = QHBoxLayout()
+        tint_row.addWidget(QLabel("Подкраска фона акцентом:"))
+        self.tint_slider = QSlider(Qt.Orientation.Horizontal)
+        self.tint_slider.setRange(0, 100)
+        self.tint_slider.setValue(int(self._settings.get("tint_strength", 100)))
+        self.tint_slider.setAccessibleName("Подкраска фона акцентом")
+        self.tint_slider.setToolTip(
+            "Насколько сильно акцент окрашивает фон и текст окон"
+        )
+        self.tint_slider.valueChanged.connect(self._preview_tint)
+        tint_row.addWidget(self.tint_slider, 1)
+        self.tint_value = QLabel(f"{self.tint_slider.value()} %")
+        self.tint_value.setMinimumWidth(44)
+        self.tint_value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        tint_row.addWidget(self.tint_value)
+        appearance_layout.addLayout(tint_row)
+
         self._theme_manager.changed.connect(self._on_theme_applied)
         self._theme_signal_connected = True
         self.destroyed.connect(self._detach_theme_signal)
@@ -541,6 +584,7 @@ class SettingsDialog(QDialog):
     def _on_theme_applied(self, *_args) -> None:
         try:
             self.color_wheel.update()
+            self.swatches.update()
         except RuntimeError:
             pass
 
@@ -555,10 +599,14 @@ class SettingsDialog(QDialog):
 
     def _preview_theme(self) -> None:
         self._theme_manager.set_mode(self.theme_combo.currentData())
-        if not self._theme_manager.accent:
-            self._sync_accent_controls()
-        else:
-            self.accent_value.setText(self._applied_accent())
+        self._sync_accent_controls()
+
+    def _preview_scale(self, value: int) -> None:
+        self._theme_manager.configure(scale=value)
+
+    def _preview_tint(self, value: int) -> None:
+        self.tint_value.setText(f"{value} %")
+        self._theme_manager.configure(tint=value)
 
     def _applied_accent(self) -> str:
         return self._theme_manager.colors["accent"].upper()
@@ -567,6 +615,7 @@ class SettingsDialog(QDialog):
         self._theme_manager.set_accent(color.name())
         self.accent_value.setText(self._applied_accent())
         self.accent_reset.setEnabled(True)
+        self.swatches.set_current(self._theme_manager.accent)
 
     def _reset_accent(self) -> None:
         self._theme_manager.set_accent("")
@@ -581,6 +630,7 @@ class SettingsDialog(QDialog):
             self._applied_accent() if custom else "цвет темы"
         )
         self.accent_reset.setEnabled(custom)
+        self.swatches.set_current(self._theme_manager.accent)
 
     def accept(self) -> None:
         self._detach_theme_signal()
@@ -588,7 +638,10 @@ class SettingsDialog(QDialog):
 
     def reject(self) -> None:
         self._theme_manager.configure(
-            self._original_theme_mode, self._original_accent
+            self._original_theme_mode,
+            self._original_accent,
+            self._original_scale,
+            self._original_tint,
         )
         self._detach_theme_signal()
         super().reject()
@@ -645,6 +698,8 @@ class SettingsDialog(QDialog):
         data = dict(self._settings)
         data["theme"] = self.theme_combo.currentData()
         data["accent_color"] = self._theme_manager.accent
+        data["ui_scale"] = self.scale_spin.value()
+        data["tint_strength"] = self.tint_slider.value()
         data["zapret_dir"] = self.path_edit.text().strip() or r"C:\zapret"
         data["custom_icon"] = self.icon_edit.text().strip()
         data["custom_gif"] = self.gif_edit.text().strip()

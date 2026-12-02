@@ -46,7 +46,7 @@ from core import (
     winutil,
 )
 from ui import state as ui_state
-from ui.color_wheel import ColorWheel
+from ui.color_wheel import AccentSwatches, ColorWheel
 from ui.envcheck import EnvironmentDialog
 from ui.hosts_preview import HostsPreviewDialog
 from ui.listmerge import ListChangesDialog
@@ -98,7 +98,7 @@ class InterfaceTests(unittest.TestCase):
         apply_theme(cls.qt)
 
     def setUp(self):
-        apply_theme(self.qt, "dark")
+        apply_theme(self.qt, "dark", scale=100, tint=100)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -665,6 +665,58 @@ class InterfaceTests(unittest.TestCase):
         QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=QPoint(152, 80))
         self.assertTrue(emitted)
         self.assertGreater(wheel.color().saturationF(), 0.9)
+
+    def test_accent_swatches_pick_and_track(self):
+        swatches = AccentSwatches("#2fbf71")
+        self.addCleanup(swatches.deleteLater)
+        self.assertEqual(swatches.current_index(), 2)
+        picked = []
+        swatches.colorPicked.connect(picked.append)
+        QTest.mouseClick(swatches, Qt.MouseButton.LeftButton, pos=QPoint(14, 13))
+        self.assertEqual(picked, ["#c22633"])
+        self.assertEqual(swatches.current_index(), 0)
+        swatches.set_current("#7a5cff")
+        self.assertEqual(swatches.current_index(), 5)
+        QTest.keyClick(swatches, Qt.Key.Key_Left)
+        QTest.keyClick(swatches, Qt.Key.Key_Return)
+        self.assertEqual(picked[-1], "#2563bf")
+
+    def test_ui_scale_changes_font_and_qss(self):
+        apply_theme(self.qt, "dark", scale=125)
+        self.addCleanup(apply_theme, self.qt, "dark", scale=100, tint=100)
+        self.assertAlmostEqual(self.qt.font().pointSizeF(), 12.5)
+        self.assertIn("font-size: 18px", self.qt.styleSheet())
+        apply_theme(self.qt, "dark", scale=100)
+        self.assertIn("font-size: 14px", self.qt.styleSheet())
+
+    def test_tint_strength_zero_keeps_base_surfaces(self):
+        neutral = build_colors("dark", "#2fbf71", 0.0)
+        self.assertEqual(neutral["bg"], COLORS["dark"]["bg"])
+        self.assertEqual(neutral["selection"], COLORS["dark"]["selection"])
+        self.assertEqual(neutral["accent"], "#2fbf71")
+        tinted = build_colors("dark", "#2fbf71", 1.0)
+        self.assertNotEqual(tinted["bg"], COLORS["dark"]["bg"])
+
+    def test_scale_and_tint_preview_cancel_and_save(self):
+        dialog = SettingsDialog(
+            dict(config.DEFAULTS, ui_scale=115, tint_strength=40), self.window
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(self.qt._zapret_theme_manager.scale, 115)
+        self.assertEqual(self.qt._zapret_theme_manager.tint, 40)
+        self.assertEqual(dialog.tint_value.text(), "40 %")
+        dialog.scale_spin.setValue(130)
+        dialog.tint_slider.setValue(0)
+        settings = dialog.result_settings()
+        self.assertEqual(settings["ui_scale"], 130)
+        self.assertEqual(settings["tint_strength"], 0)
+        dialog.reject()
+        self.assertEqual(self.qt._zapret_theme_manager.scale, 115)
+        self.assertEqual(self.qt._zapret_theme_manager.tint, 40)
+
+    def test_appearance_defaults(self):
+        self.assertEqual(config.DEFAULTS["ui_scale"], 100)
+        self.assertEqual(config.DEFAULTS["tint_strength"], 100)
 
     def test_system_theme_tracks_changes_and_explicit_theme_ignores_them(self):
         manager = apply_theme(self.qt, "system")

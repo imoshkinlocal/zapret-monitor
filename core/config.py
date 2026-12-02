@@ -23,6 +23,8 @@ DEFAULTS: dict[str, Any] = {
     "custom_gif": "",
     "theme": "dark",
     "accent_color": "",
+    "ui_scale": 100,
+    "tint_strength": 100,
     "ui_state": {},
     "check_interval_hours": 6,
     # Lightweight service/winws polling; separate from real strategy checks.

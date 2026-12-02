@@ -138,11 +138,12 @@ def _readable_accent(hue: float, lightness: float, saturation: float) -> str:
     return _hls_to_hex(hue, lightness, saturation)
 
 
-def build_colors(name: str, accent: str = "") -> dict[str, str]:
+def build_colors(name: str, accent: str = "", tint: float = 1.0) -> dict[str, str]:
     base = COLORS.get(name, COLORS["dark"])
     color = QColor(accent) if accent else QColor()
     if not accent or not color.isValid():
         return base
+    tint = _clamp(tint, 0.0, 1.0)
     hue, lightness, raw_saturation = colorsys.rgb_to_hls(*_hex_to_rgb(color.name()))
     dark = name == "dark"
     # Keep the chosen hue and saturation; clamp lightness so the chosen base
@@ -154,36 +155,74 @@ def build_colors(name: str, accent: str = "") -> dict[str, str]:
     accent_hex = _readable_accent(hue, lightness, saturation)
     lightness = colorsys.rgb_to_hls(*_hex_to_rgb(accent_hex))[1]
     colors = dict(base)
-    max_saturation = 0.16 if dark else 0.12
+    max_saturation = (0.16 if dark else 0.12) * tint
     for token in _TINT_TOKENS:
+        original = colors[token]
         _, token_lightness, token_saturation = colorsys.rgb_to_hls(
-            *_hex_to_rgb(colors[token])
+            *_hex_to_rgb(original)
         )
-        colors[token] = _hls_to_hex(
+        retinted = _hls_to_hex(
             hue, token_lightness, min(token_saturation, max_saturation)
         )
+        colors[token] = _blend(original, retinted, tint)
     colors.update({
         "accent": accent_hex,
         "accent_text": _accent_text(accent_hex)[0],
-        "accent_edge": _hls_to_hex(
-            hue, _clamp(lightness + (0.10 if dark else -0.10), 0.0, 1.0), saturation
+        "accent_edge": _blend(
+            base["accent_edge"],
+            _hls_to_hex(
+                hue, _clamp(lightness + (0.10 if dark else -0.10), 0.0, 1.0),
+                saturation,
+            ),
+            tint,
         ),
-        "accent_hover": _hls_to_hex(
-            hue, _clamp(lightness + (0.06 if dark else -0.05), 0.0, 1.0), saturation
+        "accent_hover": _blend(
+            base["accent_hover"],
+            _hls_to_hex(
+                hue, _clamp(lightness + (0.06 if dark else -0.05), 0.0, 1.0),
+                saturation,
+            ),
+            tint,
         ),
-        "accent_pressed": _hls_to_hex(
-            hue, _clamp(lightness - 0.09, 0.0, 1.0), saturation
+        "accent_pressed": _blend(
+            base["accent_pressed"],
+            _hls_to_hex(hue, _clamp(lightness - 0.09, 0.0, 1.0), saturation),
+            tint,
         ),
         "accent_disabled": _blend(accent_hex, base["bg"], 0.78),
         "accent_disabled_edge": _blend(accent_hex, base["bg"], 0.58),
         "accent_disabled_text": _blend(base["disabled"], base["bg"], 0.45),
         "focus": accent_hex,
-        "selection": _blend(accent_hex, base["bg"], 0.60 if dark else 0.84),
-        "header": _blend(accent_hex, base["bg"], 0.85 if dark else 0.93),
-        "header_text": _blend(base["text"], accent_hex, 0.30 if dark else 0.25),
-        "current_row": _blend(accent_hex, base["bg"], 0.82 if dark else 0.94),
-        "info_bg": _blend(accent_hex, base["bg"], 0.78 if dark else 0.88),
-        "info": _blend(base["text"], accent_hex, 0.50 if dark else 0.40),
+        "selection": _blend(
+            base["selection"],
+            _blend(accent_hex, base["bg"], 0.60 if dark else 0.84),
+            tint,
+        ),
+        "header": _blend(
+            base["header"],
+            _blend(accent_hex, base["bg"], 0.85 if dark else 0.93),
+            tint,
+        ),
+        "header_text": _blend(
+            base["header_text"],
+            _blend(base["text"], accent_hex, 0.30 if dark else 0.25),
+            tint,
+        ),
+        "current_row": _blend(
+            base["current_row"],
+            _blend(accent_hex, base["bg"], 0.82 if dark else 0.94),
+            tint,
+        ),
+        "info_bg": _blend(
+            base["info_bg"],
+            _blend(accent_hex, base["bg"], 0.78 if dark else 0.88),
+            tint,
+        ),
+        "info": _blend(
+            base["info"],
+            _blend(base["text"], accent_hex, 0.50 if dark else 0.40),
+            tint,
+        ),
     })
     colors["selection_text"] = base["selection_text"]
     return colors
@@ -217,6 +256,8 @@ class ThemeManager(QObject):
         self.application = application
         self.mode = "dark"
         self.accent = ""
+        self.scale = 100
+        self.tint = 100
         self._colors = COLORS["dark"]
         self._scheme = application.styleHints().colorScheme()
         application.styleHints().colorSchemeChanged.connect(self._system_changed)
@@ -235,16 +276,28 @@ class ThemeManager(QObject):
     def default_accent(self) -> str:
         return COLORS[self.base_name]["accent"]
 
-    def configure(self, mode: str, accent: str = "") -> None:
-        self.mode = mode if mode in ("dark", "light", "system") else "dark"
-        self.accent = normalize_accent(accent)
+    def configure(
+        self,
+        mode: str | None = None,
+        accent: str | None = None,
+        scale: int | None = None,
+        tint: int | None = None,
+    ) -> None:
+        if mode is not None:
+            self.mode = mode if mode in ("dark", "light", "system") else "dark"
+        if accent is not None:
+            self.accent = normalize_accent(accent)
+        if scale is not None:
+            self.scale = _clamp(int(scale), 50, 200)
+        if tint is not None:
+            self.tint = _clamp(int(tint), 0, 100)
         self._apply()
 
     def set_mode(self, mode: str) -> None:
         self.configure(mode, self.accent)
 
     def set_accent(self, accent: str) -> None:
-        self.configure(self.mode, accent)
+        self.configure(accent=accent)
 
     def _system_changed(self, scheme) -> None:
         self._scheme = scheme
@@ -253,7 +306,7 @@ class ThemeManager(QObject):
 
     def _apply(self) -> None:
         name = self.base_name
-        c = build_colors(name, self.accent)
+        c = build_colors(name, self.accent, self.tint / 100.0)
         self._colors = c
         palette = QPalette()
         for role, token in (
@@ -271,23 +324,42 @@ class ThemeManager(QObject):
             palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(c["disabled"]))
         self.application.setProperty("zapretTheme", name)
         self.application._zapret_theme_colors = c
+        font = QFont(FONT_FAMILY)
+        font.setPointSizeF(10.0 * self.scale / 100.0)
+        self.application.setFont(font)
         self.application.setPalette(palette)
         icons = (Path(__file__).resolve().parents[1] / "assets" / "ui").as_posix()
         css = re.sub(r"@([a-z_]+)@", lambda match: c[match[1]], STYLE)
         css = css.replace("@ICONS@", icons).replace("@ARROW@", "-light" if name == "light" else "")
-        self.application.setStyleSheet(css)
+        self.application.setStyleSheet(_scale_css(css, self.scale / 100.0))
         self.changed.emit(name)
 
 
-def apply_theme(application, mode: str = "dark", accent: str = "") -> ThemeManager:
+def apply_theme(
+    application,
+    mode: str = "dark",
+    accent: str = "",
+    scale: int | None = None,
+    tint: int | None = None,
+) -> ThemeManager:
     manager = getattr(application, "_zapret_theme_manager", None)
     if manager is None:
         application.setStyle("Fusion")
-        application.setFont(QFont(FONT_FAMILY, 10))
         manager = ThemeManager(application)
         application._zapret_theme_manager = manager
-    manager.configure(mode, accent)
+    manager.configure(mode, accent, scale, tint)
     return manager
+
+
+def _scale_css(css: str, factor: float) -> str:
+    if factor == 1.0:
+        return css
+
+    def replace(match: re.Match) -> str:
+        value = max(1, round(float(match.group(1)) * factor))
+        return f"{value}px"
+
+    return re.sub(r"(\d+(?:\.\d+)?)px", replace, css)
 
 
 STYLE = """

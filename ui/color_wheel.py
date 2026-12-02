@@ -17,6 +17,11 @@ from PySide6.QtWidgets import QWidget
 from .theme import theme_colors
 
 _MIN_SATURATION = 0.18
+_SWATCH_COLORS = (
+    "#c22633", "#e0a100", "#2fbf71", "#0f9b9b", "#2563bf", "#7a5cff", "#d63384",
+)
+_SWATCH_STEP = 28
+_SWATCH_RADIUS = 10.0
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -144,6 +149,106 @@ class ColorWheel(QWidget):
             return
         self.set_color(QColor.fromHsvF(hue, saturation, 1.0), emit=True)
         event.accept()
+
+    def focusInEvent(self, event) -> None:
+        self.update()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event) -> None:
+        self.update()
+        super().focusOutEvent(event)
+
+
+class AccentSwatches(QWidget):
+    """Row of ready accent colors; the wheel handles everything custom."""
+
+    colorPicked = Signal(str)
+
+    def __init__(self, current: str = "", parent=None):
+        super().__init__(parent)
+        self._index = self._match(current)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAccessibleName("Готовые акцентные цвета")
+        self.setAccessibleDescription(
+            "Стрелки выбирают цвет, Enter применяет; точная настройка на круге"
+        )
+        self.setFixedSize(_SWATCH_STEP * len(_SWATCH_COLORS), 26)
+
+    @staticmethod
+    def _match(value: str) -> int:
+        color = QColor(value)
+        if not color.isValid():
+            return -1
+        name = color.name()
+        return _SWATCH_COLORS.index(name) if name in _SWATCH_COLORS else -1
+
+    def set_current(self, value: str) -> None:
+        index = self._match(value)
+        if index != self._index:
+            self._index = index
+            self.update()
+
+    def current_index(self) -> int:
+        return self._index
+
+    def _center(self, index: int) -> QPointF:
+        return QPointF(index * _SWATCH_STEP + _SWATCH_STEP / 2.0, 13.0)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for index, name in enumerate(_SWATCH_COLORS):
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(name))
+            painter.drawEllipse(self._center(index), _SWATCH_RADIUS, _SWATCH_RADIUS)
+        border = QColor(theme_colors()["text"])
+        border.setAlpha(70)
+        painter.setPen(QPen(border, 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for index in range(len(_SWATCH_COLORS)):
+            painter.drawEllipse(
+                self._center(index), _SWATCH_RADIUS, _SWATCH_RADIUS
+            )
+        if self._index >= 0:
+            center = self._center(self._index)
+            painter.setPen(QPen(QColor(0, 0, 0, 200), 2.5))
+            painter.drawEllipse(center, _SWATCH_RADIUS + 2.0, _SWATCH_RADIUS + 2.0)
+            painter.setPen(QPen(QColor(255, 255, 255, 230), 1.2))
+            painter.drawEllipse(center, _SWATCH_RADIUS + 2.0, _SWATCH_RADIUS + 2.0)
+        if self.hasFocus():
+            rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            painter.setPen(QPen(QColor(theme_colors()["focus"]), 1.5))
+            painter.drawRect(rect)
+
+    def _index_at(self, position) -> int:
+        index = round(position.x() / _SWATCH_STEP - 0.5)
+        return index if 0 <= index < len(_SWATCH_COLORS) else -1
+
+    def mousePressEvent(self, event) -> None:
+        index = self._index_at(event.position())
+        if event.button() == Qt.MouseButton.LeftButton and index >= 0:
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            self._index = index
+            self.update()
+            self.colorPicked.emit(_SWATCH_COLORS[index])
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        key = event.key()
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            shift = -1 if key == Qt.Key.Key_Left else 1
+            self._index = _clamp(self._index + shift, 0, len(_SWATCH_COLORS) - 1)
+            self.update()
+            event.accept()
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            if self._index >= 0:
+                self.colorPicked.emit(_SWATCH_COLORS[self._index])
+            event.accept()
+        else:
+            super().keyPressEvent(event)
 
     def focusInEvent(self, event) -> None:
         self.update()
