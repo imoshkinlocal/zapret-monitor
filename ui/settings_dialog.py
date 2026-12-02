@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QTime
+from PySide6.QtCore import QTime, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.color_wheel import ColorWheel
 from ui.theme import apply_theme
 from ui.components import scroll_page
 from ui.timeutil import parse_hhmm
@@ -36,8 +37,13 @@ class SettingsDialog(QDialog):
         self.setWindowTitle("Настройки")
         self.resize(840, 620)
         self._settings = dict(settings)
-        self._theme_manager = apply_theme(QApplication.instance(), settings.get("theme", "dark"))
+        self._theme_manager = apply_theme(
+            QApplication.instance(),
+            settings.get("theme", "dark"),
+            settings.get("accent_color", ""),
+        )
         self._original_theme_mode = self._theme_manager.mode
+        self._original_accent = self._theme_manager.accent
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 14, 16, 12)
@@ -331,18 +337,51 @@ class SettingsDialog(QDialog):
         theme_row.addWidget(QLabel("Тема приложения:"))
         self.theme_combo = QComboBox()
         self.theme_combo.setAccessibleName("Тема приложения")
-        for title, key in (("Системная", "system"), ("Светлая", "light"), ("Красно-чёрная", "dark")):
+        for title, key in (("Системная", "system"), ("Светлая", "light"), ("Тёмная", "dark")):
             self.theme_combo.addItem(title, key)
         self.theme_combo.setCurrentIndex(max(0, self.theme_combo.findData(self._original_theme_mode)))
-        self.theme_combo.currentIndexChanged.connect(
-            lambda: self._theme_manager.set_mode(self.theme_combo.currentData())
-        )
+        self.theme_combo.currentIndexChanged.connect(self._preview_theme)
         theme_row.addWidget(self.theme_combo, 1)
         appearance_layout.addLayout(theme_row)
-        theme_hint = QLabel("Тема применяется сразу для предпросмотра. «Отмена» вернёт прежнюю тему.")
+        theme_hint = QLabel(
+            "Тема и акцентный цвет применяются сразу. «Отмена» вернёт прежние настройки."
+        )
         theme_hint.setObjectName("settingsHint")
         theme_hint.setWordWrap(True)
         appearance_layout.addWidget(theme_hint)
+
+        accent_row = QHBoxLayout()
+        accent_row.setSpacing(16)
+        accent_label = QLabel("Акцентный цвет:")
+        accent_label.setAlignment(Qt.AlignmentFlag.AlignTop)
+        accent_row.addWidget(accent_label)
+        self.color_wheel = ColorWheel(self._theme_manager.default_accent)
+        self.color_wheel.setToolTip(
+            "Нажмите на круг или проведите по нему, чтобы выбрать цвет"
+        )
+        self.color_wheel.colorChanged.connect(self._preview_accent)
+        accent_row.addWidget(self.color_wheel)
+        accent_side = QVBoxLayout()
+        accent_side.setSpacing(8)
+        self.accent_value = QLabel()
+        self.accent_value.setObjectName("sub")
+        self.accent_value.setMinimumWidth(96)
+        accent_side.addWidget(self.accent_value)
+        reset_row = QHBoxLayout()
+        reset_row.setSpacing(0)
+        self.accent_reset = QPushButton("Стандартный")
+        self.accent_reset.setToolTip("Вернуть акцентный цвет выбранной темы")
+        self.accent_reset.clicked.connect(self._reset_accent)
+        reset_row.addWidget(self.accent_reset)
+        reset_row.addStretch(1)
+        accent_side.addLayout(reset_row)
+        accent_side.addStretch(1)
+        accent_row.addLayout(accent_side, 1)
+        appearance_layout.addLayout(accent_row)
+        self._theme_manager.changed.connect(self._on_theme_applied)
+        self._theme_signal_connected = True
+        self.destroyed.connect(self._detach_theme_signal)
+        self._sync_accent_controls()
 
         appearance = QGridLayout()
         appearance.setHorizontalSpacing(12)
@@ -499,8 +538,59 @@ class SettingsDialog(QDialog):
         layout.addStretch(1)
         return page
 
+    def _on_theme_applied(self, *_args) -> None:
+        try:
+            self.color_wheel.update()
+        except RuntimeError:
+            pass
+
+    def _detach_theme_signal(self, *_args) -> None:
+        if not getattr(self, "_theme_signal_connected", False):
+            return
+        self._theme_signal_connected = False
+        try:
+            self._theme_manager.changed.disconnect(self._on_theme_applied)
+        except (RuntimeError, TypeError):
+            pass
+
+    def _preview_theme(self) -> None:
+        self._theme_manager.set_mode(self.theme_combo.currentData())
+        if not self._theme_manager.accent:
+            self._sync_accent_controls()
+        else:
+            self.accent_value.setText(self._applied_accent())
+
+    def _applied_accent(self) -> str:
+        return self._theme_manager.colors["accent"].upper()
+
+    def _preview_accent(self, color) -> None:
+        self._theme_manager.set_accent(color.name())
+        self.accent_value.setText(self._applied_accent())
+        self.accent_reset.setEnabled(True)
+
+    def _reset_accent(self) -> None:
+        self._theme_manager.set_accent("")
+        self._sync_accent_controls()
+
+    def _sync_accent_controls(self) -> None:
+        custom = bool(self._theme_manager.accent)
+        self.color_wheel.set_color(
+            self._theme_manager.accent or self._theme_manager.default_accent
+        )
+        self.accent_value.setText(
+            self._applied_accent() if custom else "цвет темы"
+        )
+        self.accent_reset.setEnabled(custom)
+
+    def accept(self) -> None:
+        self._detach_theme_signal()
+        super().accept()
+
     def reject(self) -> None:
-        self._theme_manager.set_mode(self._original_theme_mode)
+        self._theme_manager.configure(
+            self._original_theme_mode, self._original_accent
+        )
+        self._detach_theme_signal()
         super().reject()
 
     def _open_lists(self) -> None:
@@ -554,6 +644,7 @@ class SettingsDialog(QDialog):
     def result_settings(self) -> dict:
         data = dict(self._settings)
         data["theme"] = self.theme_combo.currentData()
+        data["accent_color"] = self._theme_manager.accent
         data["zapret_dir"] = self.path_edit.text().strip() or r"C:\zapret"
         data["custom_icon"] = self.icon_edit.text().strip()
         data["custom_gif"] = self.gif_edit.text().strip()

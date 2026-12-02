@@ -21,8 +21,9 @@ if sys.platform != "win32":
     sys.modules.setdefault("core.sysmon", types.ModuleType("core.sysmon"))
 
 import core
-from PySide6.QtCore import QCoreApplication, QEvent, QTimer, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QTimer, Qt
 from PySide6.QtGui import QAction, QColor, QPalette
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -45,6 +46,7 @@ from core import (
     winutil,
 )
 from ui import state as ui_state
+from ui.color_wheel import ColorWheel
 from ui.envcheck import EnvironmentDialog
 from ui.hosts_preview import HostsPreviewDialog
 from ui.listmerge import ListChangesDialog
@@ -53,7 +55,7 @@ from ui.main_window import MainWindow
 from ui.maintenance_dialog import MaintenanceDialog
 from ui.settings_dialog import SettingsDialog
 from ui.strategy_help import StrategyHelpDialog
-from ui.theme import COLORS, apply_theme, theme_colors
+from ui.theme import COLORS, apply_theme, build_colors, contrast_ratio, theme_colors
 from ui.usage import UsageDialog
 
 
@@ -599,7 +601,70 @@ class InterfaceTests(unittest.TestCase):
         dialog = SettingsDialog(dict(config.DEFAULTS), self.window)
         self.addCleanup(dialog.deleteLater)
         index = dialog.theme_combo.findData("dark")
-        self.assertEqual(dialog.theme_combo.itemText(index), "Красно-чёрная")
+        self.assertEqual(dialog.theme_combo.itemText(index), "Тёмная")
+
+    def test_accent_text_stays_readable_across_wheel_colors(self):
+        import colorsys
+
+        for mode in ("dark", "light"):
+            for hue in range(0, 360, 15):
+                for saturation in (0.25, 0.6, 0.95):
+                    for lightness in (0.2, 0.45, 0.7):
+                        red, green, blue = colorsys.hls_to_rgb(hue / 360, lightness, saturation)
+                        accent = "#{:02x}{:02x}{:02x}".format(
+                            round(red * 255), round(green * 255), round(blue * 255)
+                        )
+                        colors = build_colors(mode, accent)
+                        self.assertGreaterEqual(
+                            contrast_ratio(colors["accent"], colors["accent_text"]), 4.5,
+                            (mode, accent),
+                        )
+
+    def test_custom_accent_tints_theme_and_keeps_text_readable(self):
+        manager = apply_theme(self.qt, "dark", "#2fbf71")
+        colors = theme_colors()
+        self.assertEqual(colors["accent"], "#2fbf71")
+        self.assertNotEqual(colors["bg"], COLORS["dark"]["bg"])
+        self.assertGreaterEqual(
+            contrast_ratio(colors["accent"], colors["accent_text"]), 4.5
+        )
+        self.assertGreaterEqual(contrast_ratio(colors["text"], colors["bg"]), 7.0)
+        manager.set_accent("")
+        self.assertEqual(theme_colors(), COLORS["dark"])
+
+    def test_accent_wheel_preview_save_and_cancel(self):
+        dialog = SettingsDialog(
+            dict(config.DEFAULTS, accent_color="#2fbf71"), self.window
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(theme_colors()["accent"], "#2fbf71")
+        self.assertTrue(theme_colors()["accent"])
+        dialog.color_wheel.set_color("#7a5cff", emit=True)
+        self.assertEqual(dialog.result_settings()["accent_color"], "#7a5cff")
+        self.assertEqual(
+            theme_colors()["accent"], build_colors("dark", "#7a5cff")["accent"]
+        )
+        dialog.reject()
+        self.assertEqual(theme_colors()["accent"], "#2fbf71")
+        self.assertEqual(dialog.result_settings()["accent_color"], "#2fbf71")
+
+    def test_accent_wheel_keyboard_changes_hue(self):
+        wheel = ColorWheel("#c22633")
+        self.addCleanup(wheel.deleteLater)
+        start = wheel.color().hue()
+        QTest.keyClick(wheel, Qt.Key.Key_Right)
+        self.assertNotEqual(wheel.color().hue(), start)
+        self.assertEqual(wheel.accessibleName(), "Круг выбора акцентного цвета")
+
+    def test_accent_wheel_click_picks_color_at_point(self):
+        wheel = ColorWheel("#c22633")
+        self.addCleanup(wheel.deleteLater)
+        wheel.resize(160, 160)
+        emitted = []
+        wheel.colorChanged.connect(emitted.append)
+        QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=QPoint(152, 80))
+        self.assertTrue(emitted)
+        self.assertGreater(wheel.color().saturationF(), 0.9)
 
     def test_system_theme_tracks_changes_and_explicit_theme_ignores_them(self):
         manager = apply_theme(self.qt, "system")

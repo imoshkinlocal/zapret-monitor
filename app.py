@@ -22,7 +22,12 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_TITLE)
     app.setQuitOnLastWindowClosed(False)
-    apply_theme(app, config.load_config().get("theme", "dark"))
+    settings = config.load_config()
+    apply_theme(
+        app,
+        settings.get("theme", "dark"),
+        settings.get("accent_color", ""),
+    )
 
     if not winutil.is_admin():
         if winutil.relaunch_as_admin(Path(__file__).resolve(), sys.argv[1:]):

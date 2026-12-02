@@ -124,7 +124,11 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(window_icon(self._icon_path()))
 
         self._build_ui()
-        theme_manager = apply_theme(QApplication.instance(), self.cfg.get("theme", "dark"))
+        theme_manager = apply_theme(
+            QApplication.instance(),
+            self.cfg.get("theme", "dark"),
+            self.cfg.get("accent_color", ""),
+        )
         theme_manager.changed.connect(self._theme_changed)
         self._theme_changed()
         self.test_progress.connect(self._set_test_progress)
@@ -667,7 +671,11 @@ class MainWindow(QMainWindow):
             movie.setPaused(True)
 
     def _apply_appearance(self) -> None:
-        apply_theme(QApplication.instance(), self.cfg.get("theme", "dark"))
+        apply_theme(
+            QApplication.instance(),
+            self.cfg.get("theme", "dark"),
+            self.cfg.get("accent_color", ""),
+        )
         self.setWindowIcon(window_icon(self._icon_path()))
         self._reload_gif()
         shortcut = winutil.desktop_shortcut_path()
