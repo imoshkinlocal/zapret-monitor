@@ -38,6 +38,7 @@ from tkinter import filedialog, messagebox, ttk
 APP_NAME = "Zapret Monitor"
 TASK_NAME = "Zapret Monitor"
 SETUP_TITLE = "Установка Zapret Monitor"
+UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ZapretMonitor"
 LOCALAPPDATA = Path(os.environ.get("LOCALAPPDATA") or Path.home())
 CONFIG_DIR = LOCALAPPDATA / "ZapretMonitor"
 TOOLS_DIR = CONFIG_DIR / "tools"
@@ -274,6 +275,9 @@ def find_zapret_dir() -> Path | None:
         Path.home() / "Downloads" / "zapret",
         Path.home() / "Downloads" / "zapret-discord-youtube",
     ]
+    configured = configured_zapret_dir()
+    if configured is not None and configured not in candidates:
+        candidates.insert(0, configured)
     for candidate in candidates:
         if zapret_ready(candidate):
             return candidate
@@ -495,8 +499,7 @@ def write_uninstaller(install_dir: Path) -> None:
 
 
 def register_uninstall(install_dir: Path) -> None:
-    key_path = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ZapretMonitor"
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as key:
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as key:
         values = {
             "DisplayName": APP_NAME,
             "DisplayVersion": app_version(install_dir),
@@ -531,6 +534,63 @@ def app_version(install_dir: Path) -> str:
     except (OSError, IndexError):
         pass
     return "1.0"
+
+
+class ExistingInstall:
+    """An installed copy found on disk."""
+
+    def __init__(self, path: Path, version: str = "") -> None:
+        self.path = path
+        self.version = version
+
+
+def monitor_ready(path: Path) -> bool:
+    """A folder holds an installed copy when its executable is there."""
+    return (path / "ZapretMonitor.exe").is_file()
+
+
+def _registry_install_dir() -> Path | None:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as key:
+            value, _kind = winreg.QueryValueEx(key, "InstallLocation")
+    except OSError:
+        return None
+    text = str(value).strip()
+    return Path(text) if text else None
+
+
+def configured_zapret_dir() -> Path | None:
+    """The zapret folder saved by a previous install, if any."""
+    try:
+        data = json.loads((CONFIG_DIR / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    value = data.get("zapret_dir") if isinstance(data, dict) else None
+    if isinstance(value, str) and value.strip():
+        return Path(value.strip())
+    return None
+
+
+def find_installed_monitor() -> ExistingInstall | None:
+    """Find an existing Zapret Monitor copy: registry key, then default folder."""
+    candidates: list[Path] = []
+    registry = _registry_install_dir()
+    if registry is not None:
+        candidates.append(registry)
+    candidates.append(default_install_dir())
+
+    seen: set[Path] = set()
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            resolved = candidate
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if monitor_ready(candidate):
+            return ExistingInstall(candidate, app_version(candidate))
+    return None
 
 
 # -------------------------------------------------------------- installation
@@ -621,29 +681,41 @@ class InstallerApp:
         ttk.Label(
             frame,
             text="Монитор DPI-обхода с автообновлением и проверками стратегий.",
-        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 14))
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 10))
 
-        ttk.Label(frame, text="Папка установки:").grid(row=2, column=0, sticky="w")
-        self.install_edit = tk.StringVar(value=str(default_install_dir()))
+        self.existing = find_installed_monitor()
+        self.status_label = ttk.Label(
+            frame,
+            text="",
+            wraplength=600,
+            justify="left",
+        )
+        self.status_label.grid(
+            row=2, column=0, columnspan=3, sticky="w", pady=(0, 10)
+        )
+
+        ttk.Label(frame, text="Папка установки:").grid(row=3, column=0, sticky="w")
+        start_dir = self.existing.path if self.existing else default_install_dir()
+        self.install_edit = tk.StringVar(value=str(start_dir))
         ttk.Entry(frame, textvariable=self.install_edit, width=52).grid(
-            row=2, column=1, sticky="we", padx=8
+            row=3, column=1, sticky="we", padx=8
         )
         ttk.Button(frame, text="Обзор…", command=self.browse_install).grid(
-            row=2, column=2, sticky="we"
+            row=3, column=2, sticky="we"
         )
 
         ttk.Label(frame, text="Папка zapret:").grid(
-            row=3, column=0, sticky="w", pady=(8, 0)
+            row=4, column=0, sticky="w", pady=(8, 0)
         )
         detected = find_zapret_dir()
         self.zapret_edit = tk.StringVar(
             value=str(detected) if detected else r"C:\zapret"
         )
         ttk.Entry(frame, textvariable=self.zapret_edit, width=52).grid(
-            row=3, column=1, sticky="we", padx=8, pady=(8, 0)
+            row=4, column=1, sticky="we", padx=8, pady=(8, 0)
         )
         ttk.Button(frame, text="Обзор…", command=self.browse_zapret).grid(
-            row=3, column=2, sticky="we", pady=(8, 0)
+            row=4, column=2, sticky="we", pady=(8, 0)
         )
         ttk.Label(
             frame,
@@ -655,10 +727,10 @@ class InstallerApp:
             ),
             foreground="#555555",
             justify="left",
-        ).grid(row=4, column=1, columnspan=2, sticky="w", padx=8)
+        ).grid(row=5, column=1, columnspan=2, sticky="w", padx=8)
 
         options = ttk.LabelFrame(frame, text="Дополнительно", padding=10)
-        options.grid(row=5, column=0, columnspan=3, sticky="we", pady=(14, 0))
+        options.grid(row=6, column=0, columnspan=3, sticky="we", pady=(14, 0))
         self.with_git = tk.BooleanVar(value=True)
         self.with_shortcut = tk.BooleanVar(value=True)
         self.with_autostart = tk.BooleanVar(value=True)
@@ -689,20 +761,23 @@ class InstallerApp:
         ).grid(row=4, column=0, sticky="w")
 
         self.progress = ttk.Progressbar(frame, mode="determinate", maximum=100)
-        self.progress.grid(row=6, column=0, columnspan=3, sticky="we", pady=(14, 6))
+        self.progress.grid(row=7, column=0, columnspan=3, sticky="we", pady=(14, 6))
         self.log_box = tk.Text(
             frame, height=8, width=76, state="disabled", wrap="word", relief="flat",
             background="#14161a", foreground="#c8d2e6", insertbackground="#c8d2e6",
         )
-        self.log_box.grid(row=7, column=0, columnspan=3, sticky="we")
+        self.log_box.grid(row=8, column=0, columnspan=3, sticky="we")
 
         buttons = ttk.Frame(frame)
-        buttons.grid(row=8, column=0, columnspan=3, sticky="e", pady=(12, 0))
+        buttons.grid(row=9, column=0, columnspan=3, sticky="e", pady=(12, 0))
         self.install_button = ttk.Button(
             buttons, text="Установить", command=self.start_install
         )
         self.install_button.grid(row=0, column=0, padx=(0, 8))
         ttk.Button(buttons, text="Отмена", command=root.destroy).grid(row=0, column=1)
+
+        self.install_edit.trace_add("write", lambda *_args: self._update_install_state())
+        self._update_install_state()
 
         self.root.after(100, self._drain_queue)
 
@@ -733,6 +808,47 @@ class InstallerApp:
         self.log_box.see("end")
         self.log_box.configure(state="disabled")
 
+    def _update_install_state(self) -> None:
+        """Show whether the chosen folder already holds a copy."""
+        text = self.install_edit.get().strip()
+        target = Path(text) if text else None
+        if target is not None and monitor_ready(target):
+            self.status_label.configure(
+                text=(
+                    f"В этой папке уже установлен Zapret Monitor "
+                    f"{app_version(target)}. Файлы будут обновлены, настройки и "
+                    "история проверок сохранятся."
+                ),
+                foreground="#1a5f2a",
+            )
+            self.install_button.configure(text="Обновить")
+            return
+        if self.existing:
+            same = False
+            if target is not None:
+                try:
+                    same = target.resolve() == self.existing.path.resolve()
+                except OSError:
+                    same = False
+            if target is None or same:
+                message = (
+                    f"Найден Zapret Monitor {self.existing.version} в "
+                    f"{self.existing.path}."
+                )
+            else:
+                message = (
+                    f"Найден Zapret Monitor {self.existing.version} в "
+                    f"{self.existing.path}. Выбрана другая папка, там появится "
+                    "вторая копия."
+                )
+            self.status_label.configure(text=message, foreground="#555555")
+        else:
+            self.status_label.configure(
+                text="Zapret Monitor не найден. Будет выполнена новая установка.",
+                foreground="#555555",
+            )
+        self.install_button.configure(text="Установить")
+
     def browse_install(self) -> None:
         folder = filedialog.askdirectory(
             parent=self.root, title="Папка установки", initialdir=self.install_edit.get()
@@ -753,6 +869,20 @@ class InstallerApp:
         install_dir = Path(self.install_edit.get().strip())
         zapret_dir = Path(self.zapret_edit.get().strip())
         allow_download = self.download_zapret.get()
+        existing = find_installed_monitor()
+        if existing is not None and not monitor_ready(install_dir):
+            try:
+                same = install_dir.resolve() == existing.path.resolve()
+            except OSError:
+                same = False
+            if not same and not messagebox.askyesno(
+                SETUP_TITLE,
+                f"Zapret Monitor уже установлен в:\n{existing.path} "
+                f"({existing.version})\n\nУстановить вторую копию в:\n"
+                f"{install_dir}?",
+                parent=self.root,
+            ):
+                return
         if not zapret_ready(zapret_dir) and not allow_download:
             messagebox.showerror(
                 SETUP_TITLE,
@@ -834,8 +964,18 @@ class InstallerApp:
             self.queue.put(("done", None))
 
 
+def resolve_install_dir(requested: str = "") -> Path:
+    """Keep an existing copy in place unless another folder was requested."""
+    if requested:
+        return Path(requested)
+    existing = find_installed_monitor()
+    if existing is not None:
+        return existing.path
+    return default_install_dir()
+
+
 def silent_install(args: argparse.Namespace) -> int:
-    install_dir = Path(args.install_dir or default_install_dir())
+    install_dir = resolve_install_dir(args.install_dir)
     zapret_dir = (
         Path(args.zapret_dir)
         if args.zapret_dir

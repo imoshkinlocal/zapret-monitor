@@ -35,13 +35,23 @@ class FakeWinreg:
     REG_SZ = 1
     REG_DWORD = 4
 
-    def __init__(self):
+    def __init__(self, values: dict[str, object] | None = None):
         self.key = FakeRegistryKey()
         self.path = ""
+        self.values = values or {}
 
     def CreateKey(self, _root, path):
         self.path = path
         return self.key
+
+    def OpenKey(self, _root, path):
+        self.path = path
+        return self.key
+
+    def QueryValueEx(self, _key, name):
+        if name not in self.values:
+            raise FileNotFoundError(name)
+        return self.values[name], self.REG_SZ
 
     def SetValueEx(self, key, name, _reserved, kind, value):
         key.values[name] = (kind, value)
@@ -121,6 +131,65 @@ class InstallerHelpersTests(unittest.TestCase):
     def test_app_version_falls_back_when_package_is_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(installer.app_version(Path(tmp)), "1.0")
+
+    def test_find_installed_monitor_uses_registry_location(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            install_dir = Path(tmp)
+            (install_dir / "ZapretMonitor.exe").write_bytes(b"exe")
+            (install_dir / "version.txt").write_text("1.2.0\n", encoding="utf-8")
+            fake = FakeWinreg({"InstallLocation": str(install_dir)})
+            with patch.object(installer, "winreg", fake), patch.object(
+                installer, "default_install_dir", return_value=Path(tmp) / "empty"
+            ):
+                found = installer.find_installed_monitor()
+        self.assertIsNotNone(found)
+        self.assertEqual(found.path, install_dir)
+        self.assertEqual(found.version, "1.2.0")
+        self.assertEqual(fake.path, installer.UNINSTALL_KEY)
+
+    def test_find_installed_monitor_falls_back_to_default_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            install_dir = Path(tmp) / "ZapretMonitor"
+            install_dir.mkdir()
+            (install_dir / "ZapretMonitor.exe").write_bytes(b"exe")
+            fake = FakeWinreg()
+            with patch.object(installer, "winreg", fake), patch.object(
+                installer, "default_install_dir", return_value=install_dir
+            ):
+                found = installer.find_installed_monitor()
+        self.assertIsNotNone(found)
+        self.assertEqual(found.path, install_dir)
+
+    def test_find_installed_monitor_returns_none_without_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = FakeWinreg()
+            with patch.object(installer, "winreg", fake), patch.object(
+                installer, "default_install_dir", return_value=Path(tmp) / "missing"
+            ):
+                found = installer.find_installed_monitor()
+        self.assertIsNone(found)
+
+    def test_configured_zapret_dir_reads_saved_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            (data_dir / "config.json").write_text(
+                json.dumps({"zapret_dir": r"D:\zapret"}), encoding="utf-8"
+            )
+            with patch.object(installer, "CONFIG_DIR", data_dir):
+                configured = installer.configured_zapret_dir()
+        self.assertEqual(configured, Path(r"D:\zapret"))
+
+    def test_resolve_install_dir_reuses_existing_copy(self):
+        existing = installer.ExistingInstall(Path(r"D:\Apps\ZapretMonitor"), "1.2.1")
+        with patch.object(installer, "find_installed_monitor", return_value=existing):
+            self.assertEqual(
+                installer.resolve_install_dir(),
+                Path(r"D:\Apps\ZapretMonitor"),
+            )
+            self.assertEqual(
+                installer.resolve_install_dir(r"C:\Other"),
+                Path(r"C:\Other"),
+            )
 
 
 class InstallerFlowTests(unittest.TestCase):
@@ -218,6 +287,29 @@ class InstallerFlowTests(unittest.TestCase):
         self.assertEqual(kwargs["zapret_dir"], zapret)
         self.assertFalse(kwargs["with_git"])
         self.assertFalse(kwargs["launch"])
+
+    def test_silent_install_reuses_existing_install_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            zapret = root / "zapret"
+            zapret.mkdir()
+            (zapret / "service.bat").write_text("@echo off", encoding="utf-8")
+            args = SimpleNamespace(
+                install_dir="",
+                zapret_dir=str(zapret),
+                no_git=True,
+                no_shortcut=True,
+                no_autostart=True,
+                no_launch=True,
+                no_download_zapret=True,
+            )
+            existing = installer.ExistingInstall(root / "existing", "1.2.1")
+            with patch.object(
+                installer, "find_installed_monitor", return_value=existing
+            ), patch.object(installer, "install") as install:
+                code = installer.silent_install(args)
+        self.assertEqual(code, 0)
+        self.assertEqual(install.call_args.kwargs["install_dir"], root / "existing")
 
     def test_silent_install_reports_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
