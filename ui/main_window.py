@@ -241,6 +241,9 @@ class MainWindow(QMainWindow):
         self.operation_phase.connect(self._show_operation_phase)
         outer.addWidget(self.operation)
 
+        self.lbl_app_version = QLabel(f"Zapret Monitor {core.__version__}")
+        self.lbl_app_version.setObjectName("sub")
+        self.statusBar().addPermanentWidget(self.lbl_app_version)
         self.statusBar().showMessage("Готово")
 
     def _build_overview_tab(self) -> QWidget:

@@ -718,6 +718,12 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(config.DEFAULTS["ui_scale"], 100)
         self.assertEqual(config.DEFAULTS["tint_strength"], 100)
 
+    def test_status_bar_shows_app_version(self):
+        self.assertEqual(
+            self.window.lbl_app_version.text(),
+            f"Zapret Monitor {core.__version__}",
+        )
+
     def test_system_theme_tracks_changes_and_explicit_theme_ignores_them(self):
         manager = apply_theme(self.qt, "system")
         original_scheme = manager._scheme
