@@ -244,7 +244,9 @@ def schedule_install(
     script.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
     flags = 0
     if os.name == "nt":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        # No window: with DETACHED_PROCESS the console children of cmd allocate
+        # a fresh visible console, which surfaced as an empty "find <pid>" box.
+        flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
     subprocess.Popen(
         ["cmd", "/c", str(script)],
         close_fds=True,

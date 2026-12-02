@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -149,6 +151,21 @@ class InstallHandoffTests(unittest.TestCase):
         self.assertIn("--install-dir", text)
         self.assertIn("--no-download-zapret", text)
         popen.assert_called_once()
+
+    def test_schedule_install_hides_helper_console(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            appupdate.tempfile, "gettempdir", return_value=tmp
+        ), patch.object(appupdate.subprocess, "Popen") as popen:
+            appupdate.schedule_install(
+                Path(tmp) / "setup.exe",
+                r"C:\Apps\ZapretMonitor",
+                r"C:\zapret",
+                pid=4242,
+            )
+        flags = popen.call_args.kwargs["creationflags"]
+        if os.name == "nt":
+            self.assertTrue(flags & subprocess.CREATE_NO_WINDOW)
+            self.assertFalse(flags & subprocess.DETACHED_PROCESS)
 
     def test_schedule_install_without_pid_uses_timeout(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(
