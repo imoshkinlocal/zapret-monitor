@@ -18,6 +18,7 @@ from . import versions
 REPO = "imoshkinlocal/zapret-monitor"
 REPO_URL = f"https://github.com/{REPO}"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
+LATEST_RELEASE_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 SETUP_NAME = "ZapretMonitorSetup.exe"
 
 
@@ -115,8 +116,7 @@ def _parse_release(payload: dict) -> MonitorRelease | None:
     return release
 
 
-def releases(timeout: int = 20) -> list[MonitorRelease]:
-    raw = _get(RELEASES_API, timeout=timeout)
+def _parse_response(raw: bytes) -> list[MonitorRelease] | None:
     try:
         payload = json.loads(raw.decode("utf-8", "replace"))
     except ValueError as exc:
@@ -131,15 +131,45 @@ def releases(timeout: int = 20) -> list[MonitorRelease]:
         release = _parse_release(item)
         if release is not None:
             result.append(release)
-    result.sort(key=lambda item: versions.version_key(item.tag), reverse=True)
     return result
 
 
+def releases(timeout: int = 20) -> list[MonitorRelease]:
+    payload = _parse_response(_get(RELEASES_API, timeout=timeout)) or []
+    payload.sort(key=lambda item: versions.version_key(item.tag), reverse=True)
+    return payload
+
+
 def latest_release(timeout: int = 20) -> MonitorRelease:
-    items = releases(timeout=timeout)
-    if not items:
-        raise UpdateError("GitHub не вернул релизов Zapret Monitor")
-    return items[0]
+    """Newest release from the list and the ``latest`` endpoint.
+
+    GitHub's release list can lag behind after a new tag is published: the
+    list still returns the previous release while ``/releases/latest`` already
+    points to the new one.  Both answers are compared so the check does not
+    report an outdated version.
+    """
+    candidates: list[MonitorRelease] = []
+    errors: list[str] = []
+    try:
+        raw = _get(LATEST_RELEASE_API, timeout=timeout)
+    except UpdateError as exc:
+        errors.append(str(exc))
+    else:
+        try:
+            payload = json.loads(raw.decode("utf-8", "replace"))
+        except ValueError:
+            payload = None
+        release = _parse_release(payload) if isinstance(payload, dict) else None
+        if release is not None:
+            candidates.append(release)
+    try:
+        candidates.extend(releases(timeout=timeout))
+    except UpdateError as exc:
+        errors.append(str(exc))
+    if not candidates:
+        message = errors[-1] if errors else "GitHub не вернул релизов Zapret Monitor"
+        raise UpdateError(message)
+    return max(candidates, key=lambda item: versions.version_key(item.tag))
 
 
 def open_release(release: MonitorRelease) -> bool:

@@ -271,11 +271,36 @@ class MainWindow(QMainWindow):
         self.lbl_strategy, self.lbl_strategy_sub = self._add_stat(
             details_layout, "Текущая стратегия"
         )
+        self.lbl_monitor_version, self.lbl_monitor_sub = self._add_stat(
+            details_layout, "Zapret Monitor"
+        )
+        self.lbl_monitor_version.setText(core.__version__)
+        self.lbl_monitor_sub.setText("обновления ещё не проверены")
+        set_tone(self.lbl_monitor_sub, "muted")
         layout.addWidget(details)
 
+        self.monitor_card = QFrame()
+        self.monitor_card.setObjectName("card")
+        monitor_layout = QHBoxLayout(self.monitor_card)
+        monitor_layout.setContentsMargins(22, 14, 22, 14)
+        monitor_layout.setSpacing(14)
+        self.lbl_monitor_offer = QLabel()
+        self.lbl_monitor_offer.setWordWrap(True)
+        monitor_layout.addWidget(self.lbl_monitor_offer, 1)
+        self.btn_monitor_offer = QPushButton("Обновить Zapret Monitor")
+        self.btn_monitor_offer.setObjectName("primary")
+        self.btn_monitor_offer.clicked.connect(self._offer_monitor_update)
+        monitor_layout.addWidget(self.btn_monitor_offer)
+        self.monitor_card.hide()
+        layout.addWidget(self.monitor_card)
+
         actions = QHBoxLayout()
-        self.btn_check = QPushButton("Проверить обновления")
+        self.btn_check = QPushButton("Проверить обновление zapret")
         self.btn_check.clicked.connect(lambda: self.check_updates(silent=False))
+        self.btn_monitor_check = QPushButton("Проверить обновление Zapret Monitor")
+        self.btn_monitor_check.clicked.connect(
+            lambda: self.check_monitor_update(silent=False)
+        )
         self.btn_quick = QPushButton("Быстрая проверка")
         self.btn_quick.setObjectName("primary")
         self.btn_quick.clicked.connect(lambda: self.quick_check())
@@ -284,6 +309,9 @@ class MainWindow(QMainWindow):
         self.btn_quick.setToolTip("Проверить доступность целей с текущей установленной стратегией")
         self.btn_full.setToolTip("Сравнить все стратегии и предложить лучшую; займёт несколько минут")
         self.btn_check.setToolTip("Найти новую версию zapret; установка — только после подтверждения")
+        self.btn_monitor_check.setToolTip(
+            "Найти новую версию самого Zapret Monitor; установка — только после подтверждения"
+        )
         more = QPushButton("Ещё…")
         more_menu = QMenu(more)
         self.btn_folder = more_menu.addAction("Открыть папку zapret")
@@ -309,12 +337,20 @@ class MainWindow(QMainWindow):
         for button in (
             self.btn_quick,
             self.btn_full,
-            self.btn_check,
             more,
         ):
             actions.addWidget(button)
         actions.addStretch(1)
         layout.addLayout(actions)
+
+        updates_row = QHBoxLayout()
+        updates_label = QLabel("Обновления:")
+        updates_label.setObjectName("sub")
+        updates_row.addWidget(updates_label)
+        updates_row.addWidget(self.btn_check)
+        updates_row.addWidget(self.btn_monitor_check)
+        updates_row.addStretch(1)
+        layout.addLayout(updates_row)
 
         warning = QLabel("Во время проверки обход DPI временно приостанавливается.")
         warning.setObjectName("sub")
@@ -1858,6 +1894,9 @@ class MainWindow(QMainWindow):
         if update.error:
             logger.warning("Monitor update check failed: %s", update.error)
             self.append_log(f"[monitor] Не удалось проверить обновление: {update.error}")
+            self.lbl_monitor_sub.setText("не удалось проверить обновление")
+            set_tone(self.lbl_monitor_sub, "error")
+            self.monitor_card.hide()
             if not self._monitor_check_silent:
                 self.notice.show_message(
                     "Проверка обновления Zapret Monitor",
@@ -1866,6 +1905,10 @@ class MainWindow(QMainWindow):
             return
         self.monitor_update = update
         if not update.available:
+            self.lbl_monitor_version.setText(update.local)
+            self.lbl_monitor_sub.setText("обновлений нет")
+            set_tone(self.lbl_monitor_sub, "muted")
+            self.monitor_card.hide()
             self.append_log(
                 f"[monitor] Zapret Monitor {update.local} обновлён до последней версии."
             )
@@ -1875,6 +1918,16 @@ class MainWindow(QMainWindow):
                     f"Установлена последняя версия: {update.local}.",
                 )
             return
+        self.lbl_monitor_version.setText(
+            f"{update.local} → {update.remote_label}"
+        )
+        self.lbl_monitor_sub.setText("доступно обновление")
+        set_tone(self.lbl_monitor_sub, "warning")
+        self.lbl_monitor_offer.setText(
+            f"Доступна версия Zapret Monitor {update.remote_label}. "
+            f"Установлена {update.local}."
+        )
+        self.monitor_card.show()
         self.append_log(
             f"[monitor] Доступна новая версия Zapret Monitor: "
             f"{update.local} → {update.remote_label}"
@@ -1885,11 +1938,17 @@ class MainWindow(QMainWindow):
             self._notify(
                 "Доступно обновление Zapret Monitor",
                 f"{update.local} → {update.remote_label}. "
-                "Меню «Ещё…» → «Обновление Zapret Monitor…».",
+                "Кнопка «Обновить Zapret Monitor» есть на главном экране.",
             )
         if not self._monitor_check_silent:
             self._prompt_monitor_update(update)
 
+    def _offer_monitor_update(self) -> None:
+        update = getattr(self, "monitor_update", None)
+        if update is not None and update.available:
+            self._prompt_monitor_update(update)
+        else:
+            self.check_monitor_update(silent=False)
     def _prompt_monitor_update(self, update: appupdate.MonitorUpdate) -> None:
         if update.release is None:
             return

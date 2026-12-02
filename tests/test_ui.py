@@ -804,6 +804,41 @@ class InterfaceTests(unittest.TestCase):
         notice.show_message.assert_called_once()
         self.assertIn("последняя версия", notice.show_message.call_args.args[1])
 
+    def test_monitor_update_is_offered_on_the_overview(self):
+        release = appupdate.MonitorRelease(
+            tag="v1.3.0",
+            html_url="https://example.invalid/v1.3.0",
+        )
+        update = appupdate.MonitorUpdate(
+            local="1.2.1", remote="1.3.0", available=True, release=release
+        )
+        self.window._monitor_check_silent = True
+        with patch.object(config, "save_config"), \
+             patch.object(self.window, "_notify"), \
+             patch.object(self.window, "notice"):
+            self.window._on_monitor_update_ready(update)
+        self.assertFalse(self.window.monitor_card.isHidden())
+        self.assertIn("1.3.0", self.window.lbl_monitor_offer.text())
+        self.assertIn("1.2.1", self.window.lbl_monitor_offer.text())
+        self.assertIn("1.3.0", self.window.lbl_monitor_version.text())
+        self.assertEqual(
+            self.window.btn_monitor_check.text(),
+            "Проверить обновление Zapret Monitor",
+        )
+        self.assertEqual(
+            self.window.btn_check.text(), "Проверить обновление zapret"
+        )
+
+    def test_monitor_update_banner_disappears_without_update(self):
+        update = appupdate.MonitorUpdate(
+            local="1.3.0", remote="1.3.0", available=False
+        )
+        self.window._monitor_check_silent = True
+        with patch.object(self.window, "notice"):
+            self.window._on_monitor_update_ready(update)
+        self.assertTrue(self.window.monitor_card.isHidden())
+        self.assertIn("обновлений нет", self.window.lbl_monitor_sub.text())
+
     def test_service_action_result_updates_log_and_tray(self):
         with patch.object(self.window, "refresh_status"), \
              patch.object(self.window, "_set_busy"), \

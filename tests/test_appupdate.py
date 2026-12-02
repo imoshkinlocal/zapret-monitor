@@ -84,6 +84,51 @@ class ReleaseParsingTests(unittest.TestCase):
         self.assertFalse(update.available)
         self.assertIn("нет сети", update.error)
 
+    def test_latest_release_uses_latest_endpoint_when_list_is_stale(self):
+        stale = [_release_payload(tag="v1.2.0")]
+        fresh = _release_payload(tag="v1.3.0")
+
+        def fake_get(url, timeout=20):
+            if url == appupdate.LATEST_RELEASE_API:
+                return json.dumps(fresh).encode("utf-8")
+            return json.dumps(stale).encode("utf-8")
+
+        with patch.object(appupdate, "_get", side_effect=fake_get):
+            release = appupdate.latest_release()
+        self.assertEqual(release.tag, "v1.3.0")
+
+    def test_latest_release_keeps_newer_prerelease_from_list(self):
+        latest = _release_payload(tag="v1.2.0")
+        prerelease = _release_payload(tag="v1.3.0-rc1", prerelease=True)
+
+        def fake_get(url, timeout=20):
+            if url == appupdate.LATEST_RELEASE_API:
+                return json.dumps(latest).encode("utf-8")
+            return json.dumps([latest, prerelease]).encode("utf-8")
+
+        with patch.object(appupdate, "_get", side_effect=fake_get):
+            release = appupdate.latest_release()
+        self.assertEqual(release.tag, "v1.3.0-rc1")
+
+    def test_latest_release_falls_back_to_list(self):
+        payload = [_release_payload(tag="v1.2.0")]
+
+        def fake_get(url, timeout=20):
+            if url == appupdate.LATEST_RELEASE_API:
+                raise appupdate.UpdateError("404")
+            return json.dumps(payload).encode("utf-8")
+
+        with patch.object(appupdate, "_get", side_effect=fake_get):
+            release = appupdate.latest_release()
+        self.assertEqual(release.tag, "v1.2.0")
+
+    def test_latest_release_reports_error_when_both_requests_fail(self):
+        with patch.object(
+            appupdate, "_get", side_effect=appupdate.UpdateError("нет сети")
+        ):
+            with self.assertRaisesRegex(appupdate.UpdateError, "нет сети"):
+                appupdate.latest_release()
+
 
 class FakeResponse:
     def __init__(self, body: bytes, length: int | None = None):
