@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QScrollArea,
     QSystemTrayIcon,
@@ -666,8 +667,10 @@ class InterfaceTests(unittest.TestCase):
              patch.object(winutil, "installed_strategy", return_value=self.names[0]), \
              patch.object(winutil, "service_state", return_value="RUNNING"), \
              patch.object(winutil, "winws_running", return_value=True), \
+             patch.object(MainWindow, "_schedule_startup_checks") as schedule, \
              patch.object(QTimer, "singleShot"):
             window = MainWindow(admin=True)
+        schedule.assert_called_once_with()
         self.assertEqual(theme_colors(), COLORS["light"])
         self.assertEqual(window.strat_table.columnWidth(1), 230)
         self.qt.aboutToQuit.disconnect(window._save_ui_state)
@@ -775,6 +778,35 @@ class InterfaceTests(unittest.TestCase):
             for dialog in dialogs:
                 dialog.close()
                 dialog.deleteLater()
+
+    def test_startup_checks_cover_zapret_and_monitor(self):
+        scheduled = []
+        with patch.object(
+            QTimer,
+            "singleShot",
+            side_effect=lambda delay, callback: scheduled.append((delay, callback)),
+        ), patch.object(self.window, "check_updates") as zapret, patch.object(
+            self.window, "check_monitor_update"
+        ) as monitor:
+            self.window._schedule_startup_checks()
+            for _delay, callback in scheduled:
+                callback()
+        self.assertEqual([delay for delay, _ in scheduled], [600, 4000])
+        zapret.assert_called_once_with(silent=True)
+        monitor.assert_called_once_with(silent=True)
+
+    def test_overflow_menu_has_no_monitor_update_entry(self):
+        menus = [
+            menu
+            for menu in self.window.findChildren(QMenu)
+            if any(
+                action.text() == "Изменения списков…"
+                for action in menu.actions()
+            )
+        ]
+        self.assertEqual(len(menus), 1)
+        texts = [action.text() for action in menus[0].actions()]
+        self.assertNotIn("Обновление Zapret Monitor…", texts)
 
     def test_monitor_update_notification_is_quiet_at_startup(self):
         release = appupdate.MonitorRelease(

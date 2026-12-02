@@ -152,8 +152,7 @@ class MainWindow(QMainWindow):
             for button in (self.btn_quick, self.btn_full):
                 button.setEnabled(False)
 
-        QTimer.singleShot(600, lambda: self.check_updates(silent=True))
-        QTimer.singleShot(4000, lambda: self.check_monitor_update(silent=True))
+        self._schedule_startup_checks()
 
     # ---------------------------------------------------------------- UI
     def _build_ui(self) -> None:
@@ -320,10 +319,6 @@ class MainWindow(QMainWindow):
         self.btn_list_changes = more_menu.addAction("Изменения списков…")
         self.btn_list_changes.setToolTip("Сравнить списки, которые не удалось объединить автоматически")
         self.btn_list_changes.triggered.connect(self.review_list_changes)
-        monitor_action = more_menu.addAction("Обновление Zapret Monitor…")
-        monitor_action.triggered.connect(
-            lambda: self.check_monitor_update(silent=False)
-        )
         log_action = more_menu.addAction("Открыть журнал")
         log_action.triggered.connect(self._open_log)
         diag_action = more_menu.addAction("Скопировать диагностику")
@@ -778,6 +773,11 @@ class MainWindow(QMainWindow):
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(self._tray_activated)
         self.tray.show()
+
+    def _schedule_startup_checks(self) -> None:
+        """Check zapret and the monitor once at every launch."""
+        QTimer.singleShot(600, lambda: self.check_updates(silent=True))
+        QTimer.singleShot(4000, lambda: self.check_monitor_update(silent=True))
 
     def _setup_timer(self) -> None:
         self.timer = QTimer(self)
@@ -1905,6 +1905,10 @@ class MainWindow(QMainWindow):
             return
         self.monitor_update = update
         if not update.available:
+            logger.info(
+                "Проверка обновления Zapret Monitor: установлена последняя версия %s",
+                update.local,
+            )
             self.lbl_monitor_version.setText(update.local)
             self.lbl_monitor_sub.setText("обновлений нет")
             set_tone(self.lbl_monitor_sub, "muted")
@@ -1918,6 +1922,11 @@ class MainWindow(QMainWindow):
                     f"Установлена последняя версия: {update.local}.",
                 )
             return
+        logger.info(
+            "Доступно обновление Zapret Monitor: %s → %s",
+            update.local,
+            update.remote_label,
+        )
         self.lbl_monitor_version.setText(
             f"{update.local} → {update.remote_label}"
         )
@@ -2380,7 +2389,7 @@ class MainWindow(QMainWindow):
             self._notify(
                 "Доступно обновление zapret",
                 f"{info.local} → {info.remote_label}. "
-                "Нажмите «Проверить обновления», чтобы установить.",
+                "Нажмите «Проверить обновление zapret», чтобы установить.",
             )
         if silent:
             return
