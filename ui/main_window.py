@@ -70,7 +70,7 @@ from ui.constants import (
     SNOOZE_HOURS,
 )
 from ui.timeutil import fmt_date, parse_iso, iso_now, parse_hhmm, human_delta
-from ui.icons import make_icon, make_gear_icon, window_icon, convert_to_ico
+from ui.icons import make_tray_icon, make_gear_icon, window_icon, convert_to_ico
 from ui.worker import Worker
 from ui.settings_dialog import SettingsDialog
 from ui.strategy_help import StrategyHelpDialog
@@ -638,6 +638,18 @@ class MainWindow(QMainWindow):
                 return candidate
         return DEFAULT_ICON_PATH
 
+    def _tray_icon_path(self) -> Path | None:
+        custom = str(self.cfg.get("custom_tray_icon") or "").strip()
+        if custom:
+            candidate = Path(custom)
+            if candidate.is_file():
+                return candidate
+        return None
+
+    def _set_tray_state(self, color: str) -> None:
+        self._last_status_color = color
+        self.tray.setIcon(make_tray_icon(color, self._tray_icon_path()))
+
     def _gif_path(self) -> Path:
         custom = str(self.cfg.get("custom_gif") or "").strip()
         if custom:
@@ -684,6 +696,8 @@ class MainWindow(QMainWindow):
             self.cfg.get("tint_strength", 100),
         )
         self.setWindowIcon(window_icon(self._icon_path()))
+        if hasattr(self, "tray"):
+            self._set_tray_state(self._last_status_color)
         self._reload_gif()
         shortcut = winutil.desktop_shortcut_path()
         if not shortcut.is_file():
@@ -697,7 +711,11 @@ class MainWindow(QMainWindow):
 
     def _import_custom_assets(self) -> None:
         config.ensure_dirs()
-        for key, stem in (("custom_icon", "icon"), ("custom_gif", "gif")):
+        for key, stem in (
+            ("custom_icon", "icon"),
+            ("custom_gif", "gif"),
+            ("custom_tray_icon", "tray"),
+        ):
             raw = str(self.cfg.get(key) or "").strip()
             if not raw:
                 continue
@@ -737,7 +755,9 @@ class MainWindow(QMainWindow):
         return value, sub
 
     def _build_tray(self) -> None:
-        self.tray = QSystemTrayIcon(make_icon(GRAY), self)
+        self.tray = QSystemTrayIcon(
+            make_tray_icon(GRAY, self._tray_icon_path()), self
+        )
         self.tray.setToolTip(APP_TITLE)
         menu = QMenu()
         show_action = QAction("Показать", self)
@@ -2147,7 +2167,7 @@ class MainWindow(QMainWindow):
             self.lbl_strategy.setText("не определена")
             self.lbl_strategy_sub.clear()
             self._update_result_summary(None)
-            self.tray.setIcon(make_icon(RED))
+            self._set_tray_state(RED)
             return
 
         try:
@@ -2237,15 +2257,15 @@ class MainWindow(QMainWindow):
         if missing_binary and not self.winws:
             set_tone(self.lbl_service_sub, "error")
             tray_color = RED
-        if self.update_info and self.update_info.available:
-            tray_color = AMBER
 
-        self._last_status_color = tray_color
-        self.tray.setIcon(make_icon(tray_color))
-        self.tray.setToolTip(
+        self._set_tray_state(tray_color)
+        tooltip = (
             f"{APP_TITLE}\nВерсия: {self.local_version}\n"
             f"Стратегия: {self.strategy or '—'}\nСлужба: {state_label}"
         )
+        if self.update_info and self.update_info.available:
+            tooltip += f"\nДоступно обновление: {self.update_info.remote_label}"
+        self.tray.setToolTip(tooltip)
 
     def _update_result_summary(self, entry) -> None:
         """Keep historical test results distinct from the live service state."""

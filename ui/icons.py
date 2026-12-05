@@ -6,7 +6,16 @@ import shutil
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QImage, QImageWriter, QPainter, QPixmap
+from PySide6.QtGui import (
+    QColor,
+    QIcon,
+    QImage,
+    QImageWriter,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
 
 from ui.constants import DEFAULT_ICON_PATH, GREEN
 
@@ -19,6 +28,48 @@ def make_icon(color: str) -> QIcon:
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(QColor(color))
     painter.drawEllipse(8, 8, 48, 48)
+    painter.end()
+    return QIcon(pixmap)
+
+
+def make_tray_icon(color: str, custom_path: Path | str | None = None) -> QIcon:
+    """State-coloured tray icon, optionally with a user picture.
+
+    A custom picture keeps its look and gets a small coloured badge in the
+    corner, so the service state stays readable at tray size.
+    """
+    pixmap = QPixmap(64, 64)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+    custom = QIcon(str(custom_path)) if custom_path else QIcon()
+    if not custom.isNull():
+        scaled = custom.pixmap(64, 64)
+        painter.drawPixmap(
+            (64 - scaled.width()) // 2,
+            (64 - scaled.height()) // 2,
+            scaled,
+        )
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#ffffff"))
+        painter.drawEllipse(QRectF(36, 36, 28, 28))
+        painter.setBrush(QColor(color))
+        painter.drawEllipse(QRectF(40, 40, 20, 20))
+    else:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(color))
+        painter.drawEllipse(QRectF(3, 3, 58, 58))
+        pen = QPen(QColor("#ffffff"), 7)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        letter = QPainterPath()
+        letter.moveTo(18, 18)
+        letter.lineTo(46, 18)
+        letter.lineTo(18, 46)
+        letter.lineTo(46, 46)
+        painter.drawPath(letter)
     painter.end()
     return QIcon(pixmap)
 

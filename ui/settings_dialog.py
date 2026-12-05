@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QTime, Qt
 from PySide6.QtWidgets import (
     QApplication,
@@ -26,6 +28,8 @@ from PySide6.QtWidgets import (
 from ui.color_wheel import AccentSwatches, ColorWheel
 from ui.theme import apply_theme
 from ui.components import scroll_page
+from ui.constants import GREEN
+from ui.icons import make_tray_icon
 from ui.timeutil import parse_hhmm
 from ui.lists_dialog import ListsDialog
 from ui.maintenance_dialog import MaintenanceDialog
@@ -453,17 +457,17 @@ class SettingsDialog(QDialog):
         )
 
         gif_label = QLabel("GIF в шапке:")
-        appearance.addWidget(gif_label, 1, 0)
+        appearance.addWidget(gif_label, 2, 0)
         self.gif_edit = QLineEdit(str(self._settings.get("custom_gif") or ""))
         self.gif_edit.setReadOnly(True)
         self.gif_edit.setPlaceholderText("по умолчанию (gzpad.gif)")
-        appearance.addWidget(self.gif_edit, 1, 1)
+        appearance.addWidget(self.gif_edit, 2, 1)
         gif_browse = QPushButton("Обзор…")
         gif_browse.clicked.connect(self._browse_gif)
-        appearance.addWidget(gif_browse, 1, 2)
+        appearance.addWidget(gif_browse, 2, 2)
         gif_reset = QPushButton("Сброс")
         gif_reset.clicked.connect(self.gif_edit.clear)
-        appearance.addWidget(gif_reset, 1, 3)
+        appearance.addWidget(gif_reset, 2, 3)
         self._tip(
             gif_label,
             self.gif_edit,
@@ -473,6 +477,39 @@ class SettingsDialog(QDialog):
             "Показывается справа от названия и ставится на паузу,<br>"
             "когда окно свёрнуто в трей.",
         )
+
+        tray_label = QLabel("Иконка в трее:")
+        appearance.addWidget(tray_label, 1, 0)
+        self.tray_icon_edit = QLineEdit(
+            str(self._settings.get("custom_tray_icon") or "")
+        )
+        self.tray_icon_edit.setReadOnly(True)
+        self.tray_icon_edit.setPlaceholderText("по умолчанию (буква Z)")
+        self.tray_icon_edit.textChanged.connect(self._update_tray_preview)
+        appearance.addWidget(self.tray_icon_edit, 1, 1)
+        tray_browse = QPushButton("Обзор…")
+        tray_browse.clicked.connect(self._browse_tray_icon)
+        appearance.addWidget(tray_browse, 1, 2)
+        tray_reset = QPushButton("Сброс")
+        tray_reset.clicked.connect(self.tray_icon_edit.clear)
+        appearance.addWidget(tray_reset, 1, 3)
+        self.tray_preview = QLabel()
+        self.tray_preview.setFixedSize(32, 32)
+        self.tray_preview.setAccessibleName("Предпросмотр иконки в трее")
+        appearance.addWidget(
+            self.tray_preview, 1, 4, Qt.AlignmentFlag.AlignRight
+        )
+        self._tip(
+            tray_label,
+            self.tray_icon_edit,
+            tray_browse,
+            text="<b>Иконка в трее</b><br>"
+            "Своя картинка для области уведомлений: ICO, PNG, JPG, BMP или WebP.<br>"
+            "Цветная точка в углу показывает состояние службы: зелёная — работает,<br>"
+            "жёлтая — остановлена, красная — служба не найдена или состояние<br>"
+            "неизвестно.",
+        )
+        self._update_tray_preview()
 
         appearance_layout.addLayout(appearance)
         for box in (layout, service_layout, schedule_layout, update_layout, appearance_layout):
@@ -694,6 +731,26 @@ class SettingsDialog(QDialog):
         if path:
             self.gif_edit.setText(path)
 
+    def _browse_tray_icon(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Иконка в трее",
+            "",
+            "Изображения (*.ico *.png *.jpg *.jpeg *.bmp *.webp);;"
+            "Иконки (*.ico);;Все файлы (*)",
+        )
+        if path:
+            self.tray_icon_edit.setText(path)
+
+    def _update_tray_preview(self) -> None:
+        if not hasattr(self, "tray_preview"):
+            return
+        raw = self.tray_icon_edit.text().strip() if hasattr(self, "tray_icon_edit") else ""
+        path = Path(raw) if raw else None
+        if path is not None and not path.is_file():
+            path = None
+        self.tray_preview.setPixmap(make_tray_icon(GREEN, path).pixmap(28, 28))
+
     def result_settings(self) -> dict:
         data = dict(self._settings)
         data["theme"] = self.theme_combo.currentData()
@@ -702,6 +759,7 @@ class SettingsDialog(QDialog):
         data["tint_strength"] = self.tint_slider.value()
         data["zapret_dir"] = self.path_edit.text().strip() or r"C:\zapret"
         data["custom_icon"] = self.icon_edit.text().strip()
+        data["custom_tray_icon"] = self.tray_icon_edit.text().strip()
         data["custom_gif"] = self.gif_edit.text().strip()
         data["check_interval_hours"] = self.interval.value()
         data["watch_service"] = self.watch_enabled.isChecked()

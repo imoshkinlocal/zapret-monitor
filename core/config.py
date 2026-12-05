@@ -20,6 +20,7 @@ HISTORY_FILE = DATA_DIR / "history.json"
 DEFAULTS: dict[str, Any] = {
     "zapret_dir": r"C:\zapret",
     "custom_icon": "",
+    "custom_tray_icon": "",
     "custom_gif": "",
     "theme": "dark",
     "accent_color": "",

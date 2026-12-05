@@ -22,7 +22,7 @@ if sys.platform != "win32":
 
 import core
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QTimer, Qt
-from PySide6.QtGui import QAction, QColor, QPalette
+from PySide6.QtGui import QAction, QColor, QPalette, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -296,6 +296,61 @@ class InterfaceTests(unittest.TestCase):
         self.window._apply_status_view()
         self.assertEqual(self.window.lbl_version.text(), "2.0.0-rc2")
         self.assertNotIn("1.10.4", self.window.lbl_version.text())
+
+    def test_tray_icon_keeps_custom_picture_and_state_badge(self):
+        from ui.constants import GREEN
+        from ui.icons import make_tray_icon
+
+        path = self.root / "tray.png"
+        pixmap = QPixmap(64, 64)
+        pixmap.fill(QColor("#1e90ff"))
+        self.assertTrue(pixmap.save(str(path)))
+
+        image = make_tray_icon(GREEN, path).pixmap(64, 64).toImage()
+        picture = image.pixelColor(12, 32)
+        self.assertGreater(picture.blue(), picture.red())
+        badge = image.pixelColor(50, 50)
+        self.assertGreater(badge.green(), badge.blue())
+
+    def test_window_tray_uses_custom_icon_when_configured(self):
+        from ui.constants import GREEN
+
+        path = self.root / "tray_custom.png"
+        pixmap = QPixmap(64, 64)
+        pixmap.fill(QColor("#1e90ff"))
+        self.assertTrue(pixmap.save(str(path)))
+
+        self.window.cfg["custom_tray_icon"] = str(path)
+        self.window._set_tray_state(GREEN)
+        image = self.window.tray.icon().pixmap(64, 64).toImage()
+        picture = image.pixelColor(12, 32)
+        self.assertGreater(picture.blue(), picture.red())
+        badge = image.pixelColor(50, 50)
+        self.assertGreater(badge.green(), badge.blue())
+
+    def test_custom_tray_icon_is_copied_to_assets(self):
+        path = self.root / "tray_source.png"
+        pixmap = QPixmap(32, 32)
+        pixmap.fill(QColor("#1e90ff"))
+        self.assertTrue(pixmap.save(str(path)))
+
+        assets = self.root / "assets"
+        self.window.cfg["custom_tray_icon"] = str(path)
+        with patch.object(config, "ASSETS_DIR", assets):
+            self.window._import_custom_assets()
+        destination = assets / "tray.png"
+        self.assertTrue(destination.is_file())
+        self.assertEqual(self.window.cfg["custom_tray_icon"], str(destination))
+
+    def test_settings_round_trip_custom_tray_icon(self):
+        dialog = SettingsDialog(dict(config.DEFAULTS), self.window)
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.close)
+        path = self.root / "tray.png"
+        dialog.tray_icon_edit.setText(str(path))
+        self.assertEqual(
+            dialog.result_settings()["custom_tray_icon"], str(path)
+        )
 
     def test_tray_exit_asks_and_stops_running_service(self):
         with patch.object(
