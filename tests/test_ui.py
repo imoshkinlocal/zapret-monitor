@@ -724,6 +724,29 @@ class InterfaceTests(unittest.TestCase):
             f"Zapret Monitor {core.__version__}",
         )
 
+    def test_strategy_help_reads_winws2_lua_flags(self):
+        path = self.root / "general (ALT4).bat"
+        path.write_text(
+            "--lua-desync=fake:blob=tls_google:tls_mod=rnd,sni=ya.ru:"
+            "tcp_ts=-600000:ip_id=zero:repeats=6\n"
+            "--lua-desync=multisplit:pos=1,sld+1:seqovl=620\n",
+            encoding="utf-8",
+        )
+        dialog = StrategyHelpDialog(str(self.root), self.window)
+        self.addCleanup(dialog.deleteLater)
+        row = next(
+            index
+            for index in range(dialog.list.count())
+            if dialog.list.item(index).text() == "general (ALT4)"
+        )
+        dialog.list.setCurrentRow(row)
+        text = dialog.text.toPlainText()
+        for label in ("Приёмы", "Подменяет", "Маскировка"):
+            self.assertIn(label, text)
+        self.assertIn("фейковый пакет", text)
+        self.assertIn("дробление TLS", text)
+        self.assertIn("TCP timestamp", text)
+
     def test_system_theme_tracks_changes_and_explicit_theme_ignores_them(self):
         manager = apply_theme(self.qt, "system")
         original_scheme = manager._scheme

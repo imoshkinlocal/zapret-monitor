@@ -11,21 +11,33 @@ from pathlib import Path
 
 _TECHNIQUES = {
     "fake": "фейковый пакет",
-    "multisplit": "дробление TLS",
     "fakedsplit": "фейковое дробление",
     "hostfakesplit": "подмена SNI",
+    "multisplit": "дробление TLS",
     "multidisorder": "перестановка фрагментов",
-    "disorder": "перестановка",
     "split": "дробление",
+    "disorder": "перестановка",
     "syndata": "подстановка в SYN",
+    "udplen": "растяжение UDP",
+    "quic_upgrade": "изменение версии QUIC",
+    "send": "дополнительный пакет",
+    "wssize": "подмена размера WebSocket",
+    "wssize_compensate": "компенсация WebSocket",
+    "wssize_first_retry": "размер первого WebSocket",
 }
 
 _FOOLING = {
-    "ts": "низкий TTL",
+    "ts": "TCP timestamp",
+    "tcp_ts": "TCP timestamp",
+    "md5sig": "MD5 signature",
+    "tcp_md5": "MD5 signature",
     "badseq": "неверный seq",
-    "md5sig": "md5sig",
+    "badsum": "неверная контрольная сумма",
+    "tcp_seq": "сдвиг seq",
+    "tcp_ack": "сдвиг ACK",
     "hopbyhop": "hop-by-hop",
     "datanoack": "data без ACK",
+    "ip_id_zero": "нулевой IP ID",
     "none": "без маскировки",
 }
 
@@ -81,6 +93,12 @@ _SUBSTITUTES = {
     "disorder": "порядок фрагментов",
     "split": "границу фрагментов",
     "syndata": "данные в TCP SYN",
+    "udplen": "длину UDP-пакета",
+    "quic_upgrade": "версию QUIC",
+    "send": "дополнительный пакет",
+    "wssize": "поле размера WebSocket-фрейма",
+    "wssize_compensate": "размер следующих WS-фреймов",
+    "wssize_first_retry": "размер первого WS-фрейма",
 }
 
 
@@ -123,29 +141,70 @@ def strategy_facts(path: Path) -> StrategyFacts:
     except OSError:
         return facts
 
+    lua_params: list[str] = []
+    for value in re.findall(r"--lua-desync=([^\s^\"]+)", text):
+        parts = value.split(":")
+        item = parts[0]
+        if item in _TECHNIQUES and item not in facts.techniques:
+            facts.techniques.append(item)
+        lua_params.extend(part for part in parts[1:] if part)
+
     for value in re.findall(r"--dpi-desync=([a-z0-9,]+)", text):
         for item in value.split(","):
             if item in _TECHNIQUES and item not in facts.techniques:
                 facts.techniques.append(item)
     facts.techniques.sort(key=lambda item: list(_TECHNIQUES).index(item))
 
+    def add_fooling(item: str) -> None:
+        if item != "none" and item in _FOOLING and item not in facts.fooling:
+            facts.fooling.append(item)
+
     for value in re.findall(r"--dpi-desync-fooling=([a-z0-9,]+)", text):
         for item in value.split(","):
-            if item in _FOOLING and item != "none" and item not in facts.fooling:
-                facts.fooling.append(item)
+            add_fooling(item)
+    for param in lua_params:
+        key, _, value = param.partition("=")
+        if key in ("tcp_ts", "tcp_ts_up"):
+            add_fooling("tcp_ts")
+        elif key == "tcp_md5":
+            add_fooling("tcp_md5")
+        elif key == "ip_id" and value.lower() == "zero":
+            add_fooling("ip_id_zero")
+        elif key == "tcp_seq" and value not in ("", "0"):
+            add_fooling("tcp_seq")
+        elif key == "tcp_ack" and value not in ("", "0"):
+            add_fooling("tcp_ack")
+        elif key in ("badseq", "badsum"):
+            add_fooling(key)
 
-    repeats = [int(value) for value in re.findall(r"--dpi-desync-repeats=(\d+)", text)]
+    repeats = [
+        int(value)
+        for value in re.findall(r"(?:--dpi-desync-repeats=|:repeats=)(\d+)", text)
+    ]
     facts.repeats = max(repeats) if repeats else 0
-    facts.split_pos = sorted(
-        {value for value in re.findall(r"--dpi-desync-split-pos=([a-z0-9,]+)", text)},
-        key=lambda item: item.lower(),
-    )
+    splits = {
+        part
+        for value in re.findall(r"--dpi-desync-split-pos=([a-z0-9,+-]+)", text)
+        for part in value.split(",")
+        if part
+    }
+    for param in lua_params:
+        key, _, value = param.partition("=")
+        if key == "pos":
+            splits.update(part for part in value.split(",") if part)
+    facts.split_pos = sorted(splits, key=str.lower)
     facts.seqovl = sorted(
-        {value for value in re.findall(r"--dpi-desync-split-seqovl=(\d+)", text)},
+        {
+            value
+            for value in re.findall(
+                r"(?:--dpi-desync-split-seqovl=|:seqovl=)(\d+)", text
+            )
+        },
         key=int,
     )
     facts.fake_sni = bool(
         re.search(r"--dpi-desync-fake-tls-mod=[^\"\s]*sni=", text)
+        or re.search(r"tls_mod=[^:\s\"]*sni=", text)
     )
     return facts
 
