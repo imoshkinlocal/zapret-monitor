@@ -7,3 +7,4 @@ build/
 dist/
 installer/payload/
 *.spec
+.opencode/
