@@ -9,3 +9,4 @@ installer/payload/
 *.spec
 .opencode/
 AGENTS.md
+create_shortcut.ps1
