@@ -2088,10 +2088,15 @@ class MainWindow(QMainWindow):
         except versions.VersionError:
             self.local_version = "?"
         else:
+            tag = str(self.cfg.get("installed_release_tag") or "")
             self.local_version = versions.installed_version(
                 self.root,
-                str(self.cfg.get("installed_release_tag") or ""),
+                tag,
                 file_version=file_version,
+                installed_file_version=str(
+                    self.cfg.get("installed_release_file_version") or ""
+                ),
+                tag_file_version=versions.tag_file_version(self.root, tag),
             )
 
         self.strategy = winutil.installed_strategy() or ""
@@ -2309,6 +2314,9 @@ class MainWindow(QMainWindow):
             return versions.check_for_update(
                 self.root,
                 installed_tag=str(self.cfg.get("installed_release_tag") or ""),
+                installed_file_version=str(
+                    self.cfg.get("installed_release_file_version") or ""
+                ),
             )
 
         self._start_task(
@@ -2404,10 +2412,23 @@ class MainWindow(QMainWindow):
             return
         if versions.version_key(release.tag) != versions.version_key(info.local):
             return
-        if self.cfg.get("installed_release_tag") == release.tag:
+        if (
+            self.cfg.get("installed_release_tag") == release.tag
+            and self.cfg.get("installed_release_file_version")
+        ):
             return
-        self.cfg["installed_release_tag"] = release.tag
+        self._store_installed_release(release.tag)
         config.save_config(self.cfg)
+
+    def _store_installed_release(self, tag: str) -> None:
+        """Remember the tag and the file version the install left behind."""
+        if not tag:
+            return
+        self.cfg["installed_release_tag"] = tag
+        try:
+            self.cfg["installed_release_file_version"] = versions.local_version(self.root)
+        except versions.VersionError:
+            self.cfg["installed_release_file_version"] = ""
 
     def start_update(self, info: versions.UpdateInfo) -> None:
         if self.worker is not None or getattr(self, "_restart_pending", False) or not self._require_admin():
@@ -2447,8 +2468,7 @@ class MainWindow(QMainWindow):
                 # though the checks failed; otherwise it would be offered again.
                 self.cfg["notified_version"] = ""
                 release_tag = (info.release.tag if info.release is not None else "") or info.remote
-                if release_tag:
-                    self.cfg["installed_release_tag"] = release_tag
+                self._store_installed_release(release_tag)
                 self.cfg["last_update_iso"] = datetime.now().isoformat(timespec="seconds")
                 config.save_config(self.cfg)
             self.refresh_status()
@@ -2488,8 +2508,7 @@ class MainWindow(QMainWindow):
         self.cfg["notified_version"] = ""
         self.cfg["last_update_iso"] = datetime.now().isoformat(timespec="seconds")
         release_tag = (info.release.tag if info.release is not None else "") or info.remote
-        if release_tag:
-            self.cfg["installed_release_tag"] = release_tag
+        self._store_installed_release(release_tag)
         self._repair_attempted = False
         config.save_config(self.cfg)
         self.refresh_status()

@@ -59,6 +59,9 @@ DEFAULTS: dict[str, Any] = {
     # GitHub release tag installed by the monitor. Needed because upstream
     # pre-releases do not bump LOCAL_VERSION in service.bat.
     "installed_release_tag": "",
+    # LOCAL_VERSION left in service.bat by that install. A different value now
+    # means the files were replaced by hand, so the tag must not hide them.
+    "installed_release_file_version": "",
     "last_update_iso": "",
     "monitor_notified_version": "",
 }

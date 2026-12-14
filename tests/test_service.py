@@ -59,10 +59,10 @@ class ServiceBinaryTests(unittest.TestCase):
     def test_stale_binary_path_is_broken(self):
         # This is exactly the live failure: a 1.x service keeps pointing at
         # bin\winws.exe after a 2.x update removed that file.
-        with patch.object(winutil, "service_state", return_value="STOPPED"), patch.object(
-            winutil,
-            "service_image_path",
-            return_value='"C:\\zapret\\bin\\winws.exe" --wf-tcp 80',
+        with tempfile.TemporaryDirectory() as temp, patch.object(
+            winutil, "service_state", return_value="STOPPED"
+        ), patch.object(
+            winutil, "service_binary", return_value=Path(temp) / "winws.exe"
         ):
             self.assertTrue(winutil.service_binary_missing())
 
@@ -199,6 +199,9 @@ class UpdateTagBookkeepingTests(unittest.TestCase):
         window.update_info = object()
         window._repair_attempted = True
         window.refresh_status = lambda *args, **kwargs: None
+        window._store_installed_release = (
+            lambda new_tag: MainWindow._store_installed_release(window, new_tag)
+        )
         return window
 
     def test_failed_check_with_installed_files_records_new_tag(self):
@@ -210,9 +213,10 @@ class UpdateTagBookkeepingTests(unittest.TestCase):
         }
         with patch.object(QMessageBox, "warning"), patch.object(
             config, "save_config"
-        ) as save:
+        ) as save, patch.object(versions, "local_version", return_value="1.10.4"):
             MainWindow._update_finished(window, data)
         self.assertEqual(window.cfg["installed_release_tag"], "2.0.0-rc2")
+        self.assertEqual(window.cfg["installed_release_file_version"], "1.10.4")
         save.assert_called()
 
     def test_failed_update_before_install_keeps_previous_tag(self):

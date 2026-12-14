@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+
+CREATE_NO_WINDOW = 0x08000000
 
 RAW_VERSION_URL = (
     "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/.service/version.txt"
@@ -78,19 +81,64 @@ def local_version(zapret_dir: str | Path) -> str:
     return match.group(1).strip()
 
 
+_TAG_VERSION_CACHE: dict[tuple[str, str], str | None] = {}
+
+
+def _read_tag_version(root: Path, tag: str) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "show", f"{tag}:service.bat"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            creationflags=CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    match = re.search(
+        r'LOCAL_VERSION\s*=\s*"?([0-9][0-9A-Za-z._-]*)"?',
+        result.stdout,
+        re.IGNORECASE,
+    )
+    return match.group(1).strip() if match else None
+
+
+def tag_file_version(zapret_dir: str | Path, tag: str) -> str | None:
+    """``LOCAL_VERSION`` stored in the tag's own service.bat, or None.
+
+    Tells a pre-release (its service.bat keeps the previous version) from files
+    replaced by hand after the monitor installed the tag.
+    """
+    tag = (tag or "").strip()
+    if not tag:
+        return None
+    key = (str(Path(zapret_dir)), tag.lower())
+    if key not in _TAG_VERSION_CACHE:
+        _TAG_VERSION_CACHE[key] = _read_tag_version(Path(zapret_dir), tag)
+    return _TAG_VERSION_CACHE[key]
+
+
 def installed_version(
     zapret_dir: str | Path,
     installed_tag: str = "",
     *,
     file_version: str | None = None,
+    installed_file_version: str = "",
+    tag_file_version: str | None = None,
 ) -> str:
     """Version of the build that is actually on disk.
 
     Upstream pre-releases keep the previous ``LOCAL_VERSION`` in ``service.bat``
     (e.g. ``2.0.0-rc2`` still reports ``1.10.4``), so the release tag recorded
-    by the monitor is the only evidence of the installed build. The tag is used
-    only while it is newer than the file version; after a manual downgrade the
-    file version wins again.
+    by the monitor is the only evidence of the installed build. The tag is
+    trusted only while the files still match it: the monitor stores the file
+    version its install left behind (``installed_file_version``), or the tag's
+    own service.bat reports the same version. Files replaced by hand make the
+    file version win.
     """
     if file_version is None:
         try:
@@ -99,7 +147,9 @@ def installed_version(
             file_version = ""
     tag = (installed_tag or "").strip()
     if tag and (not file_version or version_key(tag) > version_key(file_version)):
-        return tag
+        expected = (installed_file_version or "").strip() or tag_file_version
+        if not expected or expected == file_version:
+            return tag
     return file_version or tag
 
 
@@ -217,7 +267,10 @@ def _installed_release(installed_tag: str, release: ReleaseInfo | None) -> bool:
 
 
 def check_for_update(
-    zapret_dir: str | Path, timeout: int = 15, installed_tag: str = ""
+    zapret_dir: str | Path,
+    timeout: int = 15,
+    installed_tag: str = "",
+    installed_file_version: str = "",
 ) -> UpdateInfo:
     """Compare the installed build with upstream.
 
@@ -228,7 +281,15 @@ def check_for_update(
     pre-release is already installed. ``UpdateInfo.local`` therefore reports the
     build that is actually installed, not the value written in ``service.bat``.
     """
-    local = installed_version(zapret_dir, installed_tag)
+    tag_version = None
+    if installed_tag and not installed_file_version:
+        tag_version = tag_file_version(zapret_dir, installed_tag)
+    local = installed_version(
+        zapret_dir,
+        installed_tag,
+        installed_file_version=installed_file_version,
+        tag_file_version=tag_version,
+    )
 
     candidates: list[str] = []
     try:
@@ -253,7 +314,15 @@ def check_for_update(
     release = next((item for item in release_list if item.tag == best), None)
 
     available = is_newer(best, local)
-    if available and _installed_release(installed_tag, release) and release and release.tag == best:
+    # A recorded tag only proves the build is installed while the files still
+    # match it; after a manual replacement the tag must not hide the update.
+    if (
+        available
+        and release is not None
+        and release.tag == best
+        and _installed_release(installed_tag, release)
+        and version_key(local) >= version_key(release.tag)
+    ):
         available = False
 
     return UpdateInfo(local=local, remote=best, available=available, release=release)

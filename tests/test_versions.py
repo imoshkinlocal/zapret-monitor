@@ -1,6 +1,7 @@
 """Update discovery: pre-releases must count as updates."""
 
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -105,6 +106,58 @@ class InstalledVersionTests(unittest.TestCase):
                 versions.installed_version(root, "2.0.0-rc2"), "2.0.0-rc2"
             )
 
+    def test_files_replaced_after_install_win_over_tag(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "service.bat").write_text(
+                'set "LOCAL_VERSION=1.10.4"\n', encoding="utf-8"
+            )
+            self.assertEqual(
+                versions.installed_version(
+                    root, "2.0.0", installed_file_version="2.0.0"
+                ),
+                "1.10.4",
+            )
+            self.assertEqual(
+                versions.installed_version(
+                    root, "2.0.0-rc2", installed_file_version="1.10.4"
+                ),
+                "2.0.0-rc2",
+            )
+            self.assertEqual(
+                versions.installed_version(root, "2.0.0", tag_file_version="2.0.0"),
+                "1.10.4",
+            )
+            self.assertEqual(
+                versions.installed_version(
+                    root, "2.0.0-rc2", tag_file_version="1.10.4"
+                ),
+                "2.0.0-rc2",
+            )
+
+
+class TagFileVersionTests(unittest.TestCase):
+    def setUp(self):
+        versions._TAG_VERSION_CACHE.clear()
+        self.addCleanup(versions._TAG_VERSION_CACHE.clear)
+
+    def test_reads_local_version_from_the_tag(self):
+        result = subprocess.CompletedProcess(
+            [], 0, 'set "LOCAL_VERSION=2.0.0"\n', ""
+        )
+        with tempfile.TemporaryDirectory() as temp, patch.object(
+            versions.subprocess, "run", return_value=result
+        ):
+            self.assertEqual(versions.tag_file_version(temp, "2.0.0"), "2.0.0")
+            self.assertIsNone(versions.tag_file_version(temp, ""))
+
+    def test_missing_tag_is_unknown(self):
+        result = subprocess.CompletedProcess([], 1, "", "fatal: bad revision")
+        with tempfile.TemporaryDirectory() as temp, patch.object(
+            versions.subprocess, "run", return_value=result
+        ):
+            self.assertIsNone(versions.tag_file_version(temp, "9.9.9"))
+
 
 class CheckForUpdateTests(unittest.TestCase):
     def setUp(self):
@@ -116,10 +169,14 @@ class CheckForUpdateTests(unittest.TestCase):
             'set "LOCAL_VERSION=1.10.4"\n', encoding="utf-8"
         )
 
-    def check(self, releases, version_txt, installed_tag=""):
+    def check(self, releases, version_txt, installed_tag="", installed_file_version=""):
         fake = FakeGitHub(releases, version_txt)
         with patch.object(versions, "http_get", side_effect=fake):
-            return versions.check_for_update(self.root, installed_tag=installed_tag)
+            return versions.check_for_update(
+                self.root,
+                installed_tag=installed_tag,
+                installed_file_version=installed_file_version,
+            )
 
     def test_prerelease_is_reported_as_update(self):
         info = self.check(
@@ -141,6 +198,17 @@ class CheckForUpdateTests(unittest.TestCase):
         # The UI must report the build actually installed, not the stale
         # LOCAL_VERSION left in service.bat by upstream.
         self.assertEqual(info.local, "2.0.0-rc2")
+
+    def test_manual_downgrade_is_offered_again(self):
+        info = self.check(
+            [_payload("2.0.0"), _payload("1.10.4")],
+            "2.0.0",
+            installed_tag="2.0.0",
+            installed_file_version="2.0.0",
+        )
+        self.assertEqual(info.local, "1.10.4")
+        self.assertTrue(info.available)
+        self.assertEqual(info.remote, "2.0.0")
 
     def test_installed_tag_older_than_files_is_ignored(self):
         info = self.check(
