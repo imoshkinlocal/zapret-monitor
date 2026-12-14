@@ -570,7 +570,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File installer\build.ps1
 подписывает установщик. Полный цикл с тестами:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\release.ps1 -Version 1.8.1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\release.ps1 -Version 1.8.2
 ```
 
 Секреты для подписи в GitHub: `WINDOWS_CERTIFICATE_BASE64` (PFX в base64) и
