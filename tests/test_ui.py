@@ -1054,6 +1054,44 @@ class InterfaceTests(unittest.TestCase):
         )
         self.assertFalse(hasattr(self.window, "btn_monitor_check"))
 
+    def test_zapret_update_is_offered_on_the_overview(self):
+        info = versions.UpdateInfo(
+            local="1.10.4", remote="2.0.0", available=True
+        )
+        self.window.local_version = "1.10.4"
+        self.window.update_info = info
+        self.window._apply_status_view()
+        self.assertFalse(self.window.zapret_card.isHidden())
+        self.assertIn("2.0.0", self.window.lbl_zapret_offer.text())
+        self.assertIn("1.10.4", self.window.lbl_zapret_offer.text())
+        self.assertEqual(self.window.btn_zapret_offer.text(), "Обновить zapret")
+        self.assertEqual(
+            self.window.btn_monitor_offer.text(), "Обновить Zapret Monitor"
+        )
+
+    def test_zapret_update_button_installs_even_with_auto_update_off(self):
+        info = versions.UpdateInfo(
+            local="1.10.4", remote="2.0.0", available=True
+        )
+        self.window.update_info = info
+        self.window.cfg["auto_update"] = False
+        self.window._apply_status_view()
+        with patch.object(
+            QMessageBox,
+            "question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ) as question, patch.object(self.window, "start_update") as start:
+            self.window.btn_zapret_offer.click()
+        question.assert_called_once()
+        start.assert_called_once_with(info)
+
+    def test_zapret_update_banner_disappears_without_update(self):
+        self.window.update_info = versions.UpdateInfo(
+            local="2.0.0", remote="2.0.0", available=False
+        )
+        self.window._apply_status_view()
+        self.assertTrue(self.window.zapret_card.isHidden())
+
     def test_monitor_update_banner_disappears_without_update(self):
         update = appupdate.MonitorUpdate(
             local="1.3.0", remote="1.3.0", available=False

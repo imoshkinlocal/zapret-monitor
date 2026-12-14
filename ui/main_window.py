@@ -287,6 +287,24 @@ class MainWindow(QMainWindow):
         set_tone(self.lbl_monitor_sub, "muted")
         layout.addWidget(details)
 
+        self.zapret_card = QFrame()
+        self.zapret_card.setObjectName("card")
+        zapret_layout = QHBoxLayout(self.zapret_card)
+        zapret_layout.setContentsMargins(22, 14, 22, 14)
+        zapret_layout.setSpacing(14)
+        self.lbl_zapret_offer = QLabel()
+        self.lbl_zapret_offer.setWordWrap(True)
+        zapret_layout.addWidget(self.lbl_zapret_offer, 1)
+        self.btn_zapret_offer = QPushButton("Обновить zapret")
+        self.btn_zapret_offer.setObjectName("primary")
+        self.btn_zapret_offer.setToolTip(
+            f"Установить новую версию zapret с {versions.REPO_URL}"
+        )
+        self.btn_zapret_offer.clicked.connect(self._offer_zapret_update)
+        zapret_layout.addWidget(self.btn_zapret_offer)
+        self.zapret_card.hide()
+        layout.addWidget(self.zapret_card)
+
         self.monitor_card = QFrame()
         self.monitor_card.setObjectName("card")
         monitor_layout = QHBoxLayout(self.monitor_card)
@@ -2123,7 +2141,13 @@ class MainWindow(QMainWindow):
                 + (" (pre-release)" if self.update_info.remote_is_prerelease else "")
             )
             set_tone(self.lbl_version_sub, "warning")
+            self.lbl_zapret_offer.setText(
+                f"Доступна версия zapret {self.update_info.remote_label} "
+                f"(Flowseal/zapret-discord-youtube). Установлена {self.local_version}."
+            )
+            self.zapret_card.show()
         else:
+            self.zapret_card.hide()
             self.lbl_version.setText(self.local_version)
             if self.local_version == "?":
                 self.lbl_version_sub.setText("service.bat не найден")
@@ -2349,11 +2373,22 @@ class MainWindow(QMainWindow):
             self._notify(
                 "Доступно обновление zapret",
                 f"{info.local} → {info.remote_label}. "
-                "Нажмите «Проверить обновление zapret», чтобы установить.",
+                "Кнопка «Обновить zapret» есть на главном экране.",
             )
         if silent:
             return
+        self._prompt_zapret_update(info)
 
+    def _offer_zapret_update(self) -> None:
+        info = getattr(self, "update_info", None)
+        if info is not None and info.available:
+            self._prompt_zapret_update(info, manual=True)
+        else:
+            self.check_updates(silent=False)
+
+    def _prompt_zapret_update(
+        self, info: versions.UpdateInfo, manual: bool = False
+    ) -> None:
         if not self.admin:
             QMessageBox.warning(
                 self,
@@ -2362,7 +2397,7 @@ class MainWindow(QMainWindow):
             )
             return
 
-        if not self.cfg.get("auto_update", True):
+        if not manual and not self.cfg.get("auto_update", True):
             self.notice.show_message(
                 "Доступно обновление",
                 f"Вышла версия {info.remote_label} (установлена {info.local}).\n"
