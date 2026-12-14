@@ -448,28 +448,8 @@ def remove_autostart(log) -> None:
     log("Автозапуск при входе в Windows отключён.")
 
 
-def autostart_run_level(install_dir: Path) -> str:
-    """Elevate the task only from a folder the current user cannot rewrite.
-
-    A writable folder would let any user-level program swap the exe and run
-    as administrator at the next logon. The app asks for elevation itself.
-    """
-    try:
-        resolved = install_dir.resolve()
-    except OSError:
-        return "Limited"
-    protected = os.environ.get("ProgramFiles", r"C:\Program Files")
-    try:
-        if resolved.is_relative_to(Path(protected).resolve()):
-            return "Highest"
-    except OSError:
-        pass
-    return "Limited"
-
-
 def create_autostart(install_dir: Path, log) -> None:
     exe = install_dir / "ZapretMonitor.exe"
-    run_level = autostart_run_level(install_dir)
     script = (
         "$ErrorActionPreference='Stop';"
         "$user=[System.Security.Principal.WindowsIdentity]::GetCurrent().Name;"
@@ -477,7 +457,7 @@ def create_autostart(install_dir: Path, log) -> None:
         f"-Argument '--tray' -WorkingDirectory {ps_quote(install_dir)};"
         "$trigger=New-ScheduledTaskTrigger -AtLogOn -User $user;"
         f"$principal=New-ScheduledTaskPrincipal -UserId $user "
-        f"-LogonType Interactive -RunLevel {run_level};"
+        "-LogonType Interactive -RunLevel Highest;"
         f"Register-ScheduledTask -TaskName {ps_quote(TASK_NAME)} "
         "-Action $action -Trigger $trigger -Principal $principal "
         "-Description 'Zapret Monitor: запуск при входе в Windows' -Force | Out-Null;"

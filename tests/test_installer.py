@@ -68,16 +68,13 @@ class InstallerHelpersTests(unittest.TestCase):
     def test_ps_quote_escapes_single_quotes(self):
         self.assertEqual(installer.ps_quote(Path(r"C:\O'Brien")), r"'C:\O''Brien'")
 
-    def test_autostart_is_elevated_only_from_program_files(self):
-        programs = Path(r"C:\Program Files")
-        with patch.dict(installer.os.environ, {"ProgramFiles": str(programs)}):
-            self.assertEqual(
-                installer.autostart_run_level(programs / "ZapretMonitor"), "Highest"
-            )
-            self.assertEqual(
-                installer.autostart_run_level(Path(r"C:\Users\me\AppData\Local\Programs\ZapretMonitor")),
-                "Limited",
-            )
+    def test_autostart_task_always_runs_highest(self):
+        install_dir = Path(r"C:\Users\me\AppData\Local\Programs\ZapretMonitor")
+        with patch.object(installer, "powershell", return_value=(0, "TASK")) as ps:
+            installer.create_autostart(install_dir, print)
+        script = ps.call_args.args[0]
+        self.assertIn("-RunLevel Highest", script)
+        self.assertNotIn("Limited", script)
 
     def test_write_config_keeps_existing_keys(self):
         with tempfile.TemporaryDirectory() as tmp:
