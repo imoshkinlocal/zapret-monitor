@@ -233,7 +233,7 @@ def valid_port_range(value: str) -> bool:
     if not text:
         return False
     for item in text.split(","):
-        match = re.fullmatch(r"(\d{1,5})(?:-(\d{1,5}))?", item)
+        match = re.fullmatch(r"([1-9]\d{0,4})(?:-([1-9]\d{0,4}))?", item)
         if not match:
             return False
         low = int(match.group(1))
@@ -472,12 +472,16 @@ def discord_voice_entries() -> str:
 
 def apply_extra_hosts(text: str) -> int:
     """Persist extras and rewrite the zapret block with them included."""
+    old_keys = {line.casefold() for line in _normalize_hosts_lines(read_extra_hosts())}
     count = save_extra_hosts(text)
     current = read_hosts()
     if HOSTS_BEGIN in current and HOSTS_END in current:
         match = _hosts_pattern().search(current)
         block = match.group(0) if match else ""
-        base = block.replace(HOSTS_BEGIN, "").replace(HOSTS_END, "").strip()
+        body = block.replace(HOSTS_BEGIN, "").replace(HOSTS_END, "")
+        base = "\n".join(
+            line for line in _normalize_hosts_lines(body) if line.casefold() not in old_keys
+        )
     else:
         base = ""
     apply_hosts(base)
@@ -504,22 +508,6 @@ def snapshot_hosts_block() -> str:
     return match.group(0)
 
 
-def restore_hosts_block(block: str) -> None:
-    if block and _hosts_pattern().fullmatch(block) is None:
-        raise MaintenanceError("Некорректный сохранённый блок zapret в hosts.")
-    current = read_hosts()
-    existing = snapshot_hosts_block()  # Refuse ambiguous boundaries.
-    if existing == block:
-        return
-    if existing:
-        updated = _hosts_pattern().sub(lambda match: block, current, count=1)
-    elif block:
-        updated = current.rstrip("\n") + "\n\n" + block
-    else:
-        return
-    _write_hosts(updated)
-    if snapshot_hosts_block() != block:
-        raise MaintenanceError("Не удалось проверить восстановленный блок zapret в hosts.")
     flush_dns()
 
 

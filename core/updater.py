@@ -36,12 +36,6 @@ PRESERVE_EXACT = (
 )
 PRESERVE_DIRS = ("utils/test results",)
 
-# Files removed from a new release are deleted only inside these folders and
-# only when they are text/config files: binaries stay, in case a release omits
-# one of them temporarily.
-MANAGED_DIRS = ("bin", "lists", "utils", "etc")
-MANAGED_SUFFIXES = (".bat", ".cmd", ".txt", ".ps1")
-
 
 class UpdaterError(RuntimeError):
     pass
@@ -69,6 +63,18 @@ def _is_preserved(rel: str) -> bool:
     return False
 
 
+def _rollback_files(replaced: list[tuple[Path, bytes | None]]) -> None:
+    """Undo a partial copy: restore old bytes, drop files that were new."""
+    for path, old in reversed(replaced):
+        try:
+            if old is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(old)
+        except OSError:
+            pass
+
+
 def _snapshot_preserved(root: Path) -> dict[str, tuple[bool, bytes | None]]:
     snapshot: dict[str, tuple[bool, bytes | None]] = {}
     for rel in PRESERVE_EXACT:
@@ -94,35 +100,6 @@ def _restore_preserved(root: Path, snapshot: dict[str, tuple[bool, bytes | None]
                 path.unlink()
             except OSError:
                 pass
-
-
-def _is_managed_text(rel: str) -> bool:
-    lower = rel.lower()
-    if "/" not in rel:
-        return lower.endswith((".bat", ".cmd"))
-    folder = rel.split("/", 1)[0].lower()
-    return folder in MANAGED_DIRS and lower.endswith(MANAGED_SUFFIXES)
-
-
-def _prune_stale(root: Path, keep: set[str], log) -> int:
-    """Delete text/config files that the new release no longer ships."""
-    removed = 0
-    for path in root.rglob("*"):
-        if not path.is_file():
-            continue
-        rel = _relative(root, path)
-        if rel.startswith(".git/"):
-            continue
-        if rel in keep or _is_preserved(rel) or listmerge.is_list(rel) or not _is_managed_text(rel):
-            continue
-        try:
-            path.unlink()
-        except OSError as exc:
-            log(f"[WARN] Не удалось удалить устаревший {rel}: {exc}")
-            continue
-        log(f"[monitor] Удалён устаревший файл {rel}")
-        removed += 1
-    return removed
 
 
 def find_git() -> str | None:
@@ -240,24 +217,11 @@ def git_update(root: Path, target: str, log, progress=None, lists=None) -> str:
                     f"(HEAD {head[:8]}, ожидался {expected[:8]})"
                 )
 
-        # Remove files that no longer exist in the checked-out revision.
         listing = _git(
             executable, root, ["ls-tree", "-r", "--name-only", ref], timeout=120
         )
         tracked = {line.strip() for line in listing.splitlines() if line.strip()}
         incoming = {rel: (root / rel).read_bytes() for rel in tracked if listmerge.is_list(rel)}
-        tracked_bats = {
-            name
-            for name in tracked
-            if "/" not in name
-            and name.startswith("general")
-            and name.endswith(".bat")
-        }
-        for stale in root.glob("general*.bat"):
-            if stale.name not in tracked_bats:
-                log(f"[monitor] Удаляю устаревшую стратегию {stale.name}")
-                stale.unlink()
-        _prune_stale(root, tracked, log)
     finally:
         _restore_preserved(root, snapshot)
 
@@ -346,40 +310,38 @@ def zip_update(root: Path, target: str, log, progress=None, lists=None) -> str:
         payload = _find_payload_root(extract_dir)
 
         snapshot = _snapshot_preserved(root)
-        new_bats = {item.name for item in payload.glob("general*.bat")}
         keep = {
             _relative(payload, item) for item in payload.rglob("*") if item.is_file()
         }
         incoming = {rel: (payload / rel).read_bytes() for rel in keep if listmerge.is_list(rel)}
 
         copied = 0
-        skipped: list[str] = []
-        for item in payload.rglob("*"):
-            if not item.is_file():
-                continue
-            rel = _relative(payload, item)
-            if _is_preserved(rel) or listmerge.is_list(rel):
-                continue
-            destination = root / rel
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                if destination.exists() and filecmp.cmp(item, destination, shallow=False):
+        replaced: list[tuple[Path, bytes | None]] = []
+        try:
+            for item in payload.rglob("*"):
+                if not item.is_file():
                     continue
-                shutil.copy2(item, destination)
-            except PermissionError:
-                skipped.append(rel)
-                if rel.lower().startswith("bin/windivert"):
-                    log(f"[WARN] Драйвер занят, пропускаю {rel}")
+                rel = _relative(payload, item)
+                if _is_preserved(rel) or listmerge.is_list(rel):
                     continue
-                raise UpdaterError(f"Не удалось заменить занятый файл: {rel}")
-            copied += 1
+                destination = root / rel
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    if destination.exists() and filecmp.cmp(item, destination, shallow=False):
+                        continue
+                    old = destination.read_bytes() if destination.exists() else None
+                    shutil.copy2(item, destination)
+                except PermissionError:
+                    if rel.lower().startswith("bin/windivert"):
+                        log(f"[WARN] Драйвер занят, пропускаю {rel}")
+                        continue
+                    raise UpdaterError(f"Не удалось заменить занятый файл: {rel}")
+                replaced.append((destination, old))
+                copied += 1
+        except Exception:
+            _rollback_files(replaced)
+            raise
 
-        for stale in root.glob("general*.bat"):
-            if stale.name not in new_bats:
-                log(f"[monitor] Удаляю устаревшую стратегию {stale.name}")
-                stale.unlink()
-
-        _prune_stale(root, keep, log)
         _restore_preserved(root, snapshot)
         lists.apply(incoming, log)
         _refresh_ipset_backup(root)

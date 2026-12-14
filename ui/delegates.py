@@ -64,9 +64,9 @@ class ResultDelegate(ThemeItemDelegate):
 
 class StatusDelegate(ThemeItemDelegate):
     COLORS = {
-        "Текущая": ("success_bg", "success"),
-        "Лучшая": ("info_bg", "info"),
-        "Устарело": ("warning_bg", "warning"),
+        "Текущая": "success",
+        "Лучшая": "info",
+        "Устарело": "warning",
     }
 
     def paint(self, painter, option, index):
@@ -74,16 +74,20 @@ class StatusDelegate(ThemeItemDelegate):
         paint_background(painter, option, index, self)
         painter.setClipRect(option.rect)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        x = option.rect.left() + 8
+        x = option.rect.left() + 10
+        center_y = option.rect.center().y()
         colors = theme_colors()
         for label in index.data(Qt.ItemDataRole.UserRole) or []:
-            background, foreground = self.COLORS[label]
-            width = option.fontMetrics.horizontalAdvance(label) + 16
-            badge = QRectF(x, option.rect.center().y() - 12, width, 25)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(colors[background]))
-            painter.drawRoundedRect(badge, 5, 5)
-            painter.setPen(QColor(colors[foreground]))
-            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, label)
-            x += width + 6
+            painter.setBrush(QColor(colors[self.COLORS[label]]))
+            painter.drawEllipse(QRectF(x, center_y - 3, 6, 6))
+            x += 12
+            painter.setPen(QColor(colors["text"]))
+            width = option.fontMetrics.horizontalAdvance(label)
+            painter.drawText(
+                QRectF(x, option.rect.top(), width + 2, option.rect.height()),
+                Qt.AlignmentFlag.AlignVCenter,
+                label,
+            )
+            x += width + 14
         painter.restore()

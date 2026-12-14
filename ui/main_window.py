@@ -303,11 +303,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.monitor_card)
 
         actions = QHBoxLayout()
-        self.btn_check = QPushButton("Проверить обновление zapret")
-        self.btn_check.clicked.connect(lambda: self.check_updates(silent=False))
-        self.btn_monitor_check = QPushButton("Проверить обновление Zapret Monitor")
-        self.btn_monitor_check.clicked.connect(
-            lambda: self.check_monitor_update(silent=False)
+        self.btn_check = QPushButton("Проверить обновления")
+        self.btn_check.clicked.connect(self._check_all_updates)
+        self.btn_check.setToolTip(
+            "Найти новые версии zapret и Zapret Monitor; установка — только после подтверждения"
         )
         self.btn_quick = QPushButton("Быстрая проверка")
         self.btn_quick.setObjectName("primary")
@@ -316,10 +315,6 @@ class MainWindow(QMainWindow):
         self.btn_full.clicked.connect(self.full_check)
         self.btn_quick.setToolTip("Проверить доступность целей с текущей установленной стратегией")
         self.btn_full.setToolTip("Сравнить все стратегии и предложить лучшую; займёт несколько минут")
-        self.btn_check.setToolTip("Найти новую версию zapret; установка — только после подтверждения")
-        self.btn_monitor_check.setToolTip(
-            "Найти новую версию самого Zapret Monitor; установка — только после подтверждения"
-        )
         more = QPushButton("Ещё…")
         more_menu = QMenu(more)
         self.btn_folder = more_menu.addAction("Открыть папку zapret")
@@ -341,42 +336,17 @@ class MainWindow(QMainWindow):
         for button in (
             self.btn_quick,
             self.btn_full,
+            self.btn_check,
             more,
         ):
             actions.addWidget(button)
         actions.addStretch(1)
         layout.addLayout(actions)
 
-        updates_row = QHBoxLayout()
-        updates_label = QLabel("Обновления:")
-        updates_label.setObjectName("sub")
-        updates_row.addWidget(updates_label)
-        updates_row.addWidget(self.btn_check)
-        updates_row.addWidget(self.btn_monitor_check)
-        updates_row.addStretch(1)
-        layout.addLayout(updates_row)
-
         warning = QLabel("Во время проверки обход DPI временно приостанавливается.")
         warning.setObjectName("sub")
         warning.setWordWrap(True)
         layout.addWidget(warning)
-
-        log_card = QFrame()
-        log_card.setObjectName("card")
-        log_layout = QVBoxLayout(log_card)
-        log_layout.setContentsMargins(18, 14, 18, 14)
-        log_layout.addWidget(self._section_label("ЖУРНАЛ ПРОВЕРКИ"))
-        self.overview_log = QPlainTextEdit()
-        self.overview_log.setReadOnly(True)
-        self.overview_log.setPlaceholderText(
-            "Журнал появится здесь после запуска быстрой или полной проверки."
-        )
-        self.overview_log.setMaximumBlockCount(2000)
-        self.overview_log.setFont(QFont("Consolas", 9))
-        self.overview_log.setFixedHeight(190)
-        log_layout.addWidget(self.overview_log)
-        layout.addWidget(log_card)
-        self._overview_logging = False
 
         result_card = QFrame()
         result_card.setObjectName("card")
@@ -399,11 +369,6 @@ class MainWindow(QMainWindow):
         self.lbl_last_result_sub.setWordWrap(True)
         result_layout.addWidget(self.lbl_last_result_sub)
         layout.addWidget(result_card)
-
-        self.lbl_overview_schedule = QLabel()
-        self.lbl_overview_schedule.setObjectName("sub")
-        self.lbl_overview_schedule.setWordWrap(True)
-        layout.addWidget(self.lbl_overview_schedule)
         layout.addStretch(1)
         return scroll_page(tab)
 
@@ -418,7 +383,7 @@ class MainWindow(QMainWindow):
         log_layout = QVBoxLayout(log_box)
         log_layout.setContentsMargins(0, 0, 0, 0)
         log_layout.setSpacing(6)
-        log_layout.addWidget(self._section_label("ЖУРНАЛ"))
+        log_layout.addWidget(self._section_label("Журнал"))
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setPlaceholderText("Здесь появятся подробности проверок, обновлений и работы службы.")
@@ -431,7 +396,7 @@ class MainWindow(QMainWindow):
         history_layout = QVBoxLayout(history_box)
         history_layout.setContentsMargins(0, 0, 0, 0)
         history_layout.setSpacing(6)
-        history_layout.addWidget(self._section_label("ИСТОРИЯ ПРОВЕРОК"))
+        history_layout.addWidget(self._section_label("История проверок"))
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(
             ["Дата", "Режим", "Стратегия", "OK", "Лучшая", "Вердикт"]
@@ -535,7 +500,7 @@ class MainWindow(QMainWindow):
         self.strat_table.doubleClicked.connect(
             lambda _index: self._show_selected_strategy_help()
         )
-        self.strat_table.itemSelectionChanged.connect(self._update_strategy_help)
+        self.strat_table.itemSelectionChanged.connect(self._update_strategy_actions)
         self.strategy_filters.changed.connect(self._apply_strategy_filters)
         self.strat_table.model().layoutChanged.connect(self._apply_strategy_filters)
         layout.addWidget(self.strat_table, 1)
@@ -546,27 +511,10 @@ class MainWindow(QMainWindow):
         self.lbl_strategy_empty.hide()
         layout.addWidget(self.lbl_strategy_empty)
 
-        self.lbl_strategy_help = QLabel(
-            "Выберите стратегию — покажу, что она делает."
-        )
-        self.lbl_strategy_help.setObjectName("sub")
-        self.lbl_strategy_help.setWordWrap(True)
-        layout.addWidget(self.lbl_strategy_help)
-
         self.lbl_schedule = QLabel()
         self.lbl_schedule.setObjectName("sub")
         self.lbl_schedule.setWordWrap(True)
         layout.addWidget(self.lbl_schedule)
-
-        note = QLabel(
-            "Данные объединяются из всех файлов utils\\test results: для каждой "
-            "стратегии показывается самый свежий результат. Быстрая проверка "
-            "обновляет одну стратегию, полная — все сразу. Для смены стратегии "
-            "выберите строку и нажмите «Сделать текущей»."
-        )
-        note.setObjectName("sub")
-        note.setWordWrap(True)
-        layout.addWidget(note)
         return tab
 
     def _apply_strategy_filters(self, *_args) -> None:
@@ -581,7 +529,7 @@ class MainWindow(QMainWindow):
             if self.strat_table.rowCount() == 0 else
             "По выбранному фильтру ничего не найдено. Измените фильтр или очистите поиск."
         )
-        self._update_strategy_help()
+        self._update_strategy_actions()
 
     def _update_strategy_actions(self) -> None:
         row = self.strat_table.currentRow()
@@ -1263,7 +1211,6 @@ class MainWindow(QMainWindow):
                 "Автоматические проверки по расписанию отключены "
                 "(включаются в настройках)."
             )
-            self.lbl_overview_schedule.setText(self.lbl_schedule.text())
             return
 
         now = datetime.now()
@@ -1279,25 +1226,11 @@ class MainWindow(QMainWindow):
             f"Следующая быстрая проверка: {describe(self._quick_due_at())}  ·  "
             f"полная: {describe(self._full_due_at())}"
         )
-        self.lbl_overview_schedule.setText(self.lbl_schedule.text())
 
     # ------------------------------------------------------------ helpers
     def append_log(self, text: str) -> None:
         for line in str(text).rstrip("\r\n").splitlines():
             self.log.appendPlainText(line)
-            if getattr(self, "_overview_logging", False):
-                self._append_overview_log(line)
-
-    def _begin_check_log(self, title: str) -> None:
-        """Start a fresh journal on the overview tab for the upcoming check."""
-        self._overview_logging = True
-        self.overview_log.clear()
-
-    def _append_overview_log(self, text: str) -> None:
-        if not hasattr(self, "overview_log"):
-            return
-        for line in str(text).rstrip("\r\n").splitlines():
-            self.overview_log.appendPlainText(line)
 
     def _tab_changed(self, index: int) -> None:
         if index == 1:
@@ -1429,21 +1362,6 @@ class MainWindow(QMainWindow):
                 "или выберите стратегию и нажмите «Проверить выбранную»."
             )
         self._apply_strategy_filters()
-
-    def _update_strategy_help(self) -> None:
-        if not hasattr(self, "lbl_strategy_help"):
-            return
-        self._update_strategy_actions()
-        items = self.strat_table.selectedItems()
-        name = items[0].text() if items and items[0].column() == 0 else ""
-        if not name:
-            self.lbl_strategy_help.setText(
-                "Выберите стратегию — покажу, что она делает."
-            )
-            return
-        self.lbl_strategy_help.setText(
-            strategies.describe_strategy(self.root / f"{name}.bat")
-        )
 
     def _selected_strategy_name(self) -> str:
         row = self.strat_table.currentRow()
@@ -1580,13 +1498,9 @@ class MainWindow(QMainWindow):
         kind = self._scheduled_kind
         self._scheduled_kind = None
         was_cancelled = self.worker is not None and self.worker.cancel.is_set()
-        check_running = getattr(self, "_overview_logging", False)
         self._cleanup_worker()
         if was_cancelled:
             return
-        if check_running:
-            first_line = message.splitlines()[0] if message else "неизвестная ошибка"
-            self._append_overview_log(f"[ERROR] {first_line}")
         if kind is not None:
             self.append_log(f"[ERROR] Плановая проверка не удалась: {message}")
             logging_setup.get_logger().error(
@@ -1608,7 +1522,6 @@ class MainWindow(QMainWindow):
             self.worker = None
         self._cancellable = False
         self._update_active = False
-        self._overview_logging = False
         self._set_busy(False)
         self.refresh_status()
         self._refresh_strategy_table()
@@ -2378,6 +2291,10 @@ class MainWindow(QMainWindow):
         self.progress.setRange(0, 0)
         self.append_log(f"[monitor] {text}")
 
+    def _check_all_updates(self) -> None:
+        self.check_monitor_update(silent=False)
+        self.check_updates(silent=False)
+
     def check_updates(self, silent: bool = False) -> None:
         if self.worker is not None:
             return
@@ -2817,7 +2734,6 @@ class MainWindow(QMainWindow):
                     log("[monitor] Возвращаю службу…")
                     self._start_service_logged(log)
 
-        self._begin_check_log("Быстрая проверка")
         self._start_task("Быстрая проверка", work, self._quick_finished, cancellable=True)
 
     def _quick_finished(self, data: dict) -> None:
@@ -2830,7 +2746,7 @@ class MainWindow(QMainWindow):
         self._record(run.result, "quick", name)
         self._mark_quick_done()
         percent = 100 * score.health
-        self._append_overview_log(
+        self.append_log(
             f"[monitor] Итог: {name} — {score.ok}/{score.total} ({percent:.0f}%)."
         )
         if percent >= 85:
@@ -2901,7 +2817,6 @@ class MainWindow(QMainWindow):
                     log("[monitor] Возвращаю службу…")
                     self._start_service_logged(log)
 
-        self._begin_check_log("Полная проверка")
         self._start_task("Полная проверка", work, self._full_finished, cancellable=True)
 
     def _full_finished(self, data: dict) -> None:
@@ -2929,9 +2844,6 @@ class MainWindow(QMainWindow):
             )
         if best:
             lines.append(f"Лучшая: {best}")
-        self._append_overview_log(
-            "[monitor] Полная проверка завершена. " + (" | ".join(lines) or "Нет данных.")
-        )
 
         if auto:
             self.append_log(
@@ -2952,6 +2864,9 @@ class MainWindow(QMainWindow):
                 )
             return
 
+        self.append_log(
+            "[monitor] Полная проверка завершена. " + (" | ".join(lines) or "Нет данных.")
+        )
         self.notice.show_message("Полная проверка", "\n".join(lines) or "Нет данных.", duration=0)
         self._notify("Zapret: полная проверка завершена", f"Лучшая: {best or '—'}")
         self._maybe_switch(best)

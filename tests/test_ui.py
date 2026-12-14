@@ -280,15 +280,11 @@ class InterfaceTests(unittest.TestCase):
         self.window._set_busy(False)
         self.assertFalse(self.window.btn_list_changes.isEnabled())
 
-    def test_check_journal_is_shown_on_overview(self):
+    def test_log_keeps_check_lines_without_overview_copy(self):
         self.assertIsInstance(self.window.btn_list_changes, QAction)
-        self.window._begin_check_log("Быстрая проверка")
         self.window.append_log("[monitor] тестовая строка")
-        self.assertIn("тестовая строка", self.window.overview_log.toPlainText())
-        self.window._overview_logging = False
-        self.window.append_log("[monitor] после проверки")
-        self.assertNotIn("после проверки", self.window.overview_log.toPlainText())
-        self.assertIn("после проверки", self.window.log.toPlainText())
+        self.assertIn("тестовая строка", self.window.log.toPlainText())
+        self.assertFalse(hasattr(self.window, "overview_log"))
 
     def test_version_label_shows_installed_build(self):
         self.window.local_version = "2.0.0-rc2"
@@ -541,11 +537,10 @@ class InterfaceTests(unittest.TestCase):
             dialog.exec.assert_called_once()
             dialog.list.setCurrentRow.assert_called_once_with(0)
 
-    def test_schedule_summary_is_shared(self):
+    def test_schedule_summary_shows_disabled_state(self):
         self.window.cfg["schedule_enabled"] = False
         self.window._refresh_schedule_label()
-        self.assertEqual(self.window.lbl_schedule.text(), self.window.lbl_overview_schedule.text())
-        self.assertIn("отключены", self.window.lbl_overview_schedule.text())
+        self.assertIn("отключены", self.window.lbl_schedule.text())
 
     def test_settings_round_trip_and_service_dependencies(self):
         cfg = dict(config.DEFAULTS, quick_check_hours=7, watch_service=False, custom_gif="custom.gif")
@@ -1055,12 +1050,9 @@ class InterfaceTests(unittest.TestCase):
         self.assertIn("1.2.1", self.window.lbl_monitor_offer.text())
         self.assertIn("1.3.0", self.window.lbl_monitor_version.text())
         self.assertEqual(
-            self.window.btn_monitor_check.text(),
-            "Проверить обновление Zapret Monitor",
+            self.window.btn_check.text(), "Проверить обновления"
         )
-        self.assertEqual(
-            self.window.btn_check.text(), "Проверить обновление zapret"
-        )
+        self.assertFalse(hasattr(self.window, "btn_monitor_check"))
 
     def test_monitor_update_banner_disappears_without_update(self):
         update = appupdate.MonitorUpdate(
@@ -1071,6 +1063,13 @@ class InterfaceTests(unittest.TestCase):
             self.window._on_monitor_update_ready(update)
         self.assertTrue(self.window.monitor_card.isHidden())
         self.assertIn("обновлений нет", self.window.lbl_monitor_sub.text())
+
+    def test_one_button_checks_both_updates(self):
+        with patch.object(self.window, "check_monitor_update") as monitor, \
+             patch.object(self.window, "check_updates") as zapret:
+            self.window.btn_check.click()
+        monitor.assert_called_once_with(silent=False)
+        zapret.assert_called_once_with(silent=False)
 
     def test_service_action_result_updates_log_and_tray(self):
         with patch.object(self.window, "refresh_status"), \

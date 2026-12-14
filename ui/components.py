@@ -1,7 +1,15 @@
 """Small, reusable widgets shared by pages and dialogs."""
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtWidgets import (
+    QDialogButtonBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QStyle,
+)
 
 
 def scroll_page(content):
@@ -39,8 +47,12 @@ class NoticeBar(QFrame):
         self.text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.text.setAccessibleName("Результат операции")
         layout.addWidget(self.text, 1)
-        dismiss = QPushButton("×")
+        dismiss = QPushButton()
         dismiss.setObjectName("iconButton")
+        dismiss.setIcon(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarCloseButton)
+        )
+        dismiss.setIconSize(QSize(12, 12))
         dismiss.setAccessibleName("Закрыть сообщение")
         dismiss.setToolTip("Закрыть сообщение")
         dismiss.setFixedWidth(32)

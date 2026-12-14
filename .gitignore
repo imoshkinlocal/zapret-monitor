@@ -8,3 +8,4 @@ dist/
 installer/payload/
 *.spec
 .opencode/
+AGENTS.md

@@ -212,6 +212,16 @@ class SafeUpdateTests(UpdateFixture):
         self.assertTrue(self.running)
         self.assertEqual((self.root / "service.bat").read_bytes(), b"new service")
 
+    def test_rollback_restores_old_bytes_and_drops_new_files(self):
+        kept = self.root / "service.bat"
+        added = self.root / "bin" / "new.exe"
+        added.parent.mkdir(exist_ok=True)
+        kept.write_bytes(b"new service")
+        added.write_bytes(b"new binary")
+        updater._rollback_files([(kept, b"old service"), (added, None)])
+        self.assertEqual(kept.read_bytes(), b"old service")
+        self.assertFalse(added.exists())
+
     def test_file_update_error_reports_and_resumes_service(self):
         self.update_files.side_effect = updater.UpdaterError("download failed")
         data = self.update()

@@ -68,6 +68,17 @@ class InstallerHelpersTests(unittest.TestCase):
     def test_ps_quote_escapes_single_quotes(self):
         self.assertEqual(installer.ps_quote(Path(r"C:\O'Brien")), r"'C:\O''Brien'")
 
+    def test_autostart_is_elevated_only_from_program_files(self):
+        programs = Path(r"C:\Program Files")
+        with patch.dict(installer.os.environ, {"ProgramFiles": str(programs)}):
+            self.assertEqual(
+                installer.autostart_run_level(programs / "ZapretMonitor"), "Highest"
+            )
+            self.assertEqual(
+                installer.autostart_run_level(Path(r"C:\Users\me\AppData\Local\Programs\ZapretMonitor")),
+                "Limited",
+            )
+
     def test_write_config_keeps_existing_keys(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp)
@@ -83,6 +94,17 @@ class InstallerHelpersTests(unittest.TestCase):
         self.assertTrue(saved["start_with_windows"])
         self.assertEqual(saved["theme"], "light")
         self.assertEqual(saved["custom_icon"], "x.ico")
+        self.assertFalse((data_dir / "config.json.tmp").exists())
+
+    def test_install_dir_rejects_drive_root_and_zapret_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            zapret = Path(tmp) / "zapret"
+            zapret.mkdir()
+            self.assertEqual(installer.install_dir_problem(Path(""), zapret), "Укажите папку установки.")
+            self.assertIn("корень диска", installer.install_dir_problem(Path(Path(tmp).anchor), zapret))
+            self.assertIn("совпадает", installer.install_dir_problem(zapret, zapret))
+            self.assertIn("внутри", installer.install_dir_problem(zapret / "monitor", zapret))
+            self.assertEqual(installer.install_dir_problem(Path(tmp) / "monitor", zapret), "")
 
     def test_write_config_does_not_enable_autostart_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -326,6 +348,59 @@ class InstallerFlowTests(unittest.TestCase):
             with patch("builtins.print"):
                 code = installer.silent_install(args)
         self.assertEqual(code, 1)
+
+class FakeDownload:
+    def __init__(self, body: bytes, length: int | None = None):
+        self._body = body
+        self.headers = {"Content-Length": str(length if length is not None else len(body))}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def read(self, _size=-1):
+        body, self._body = self._body, b""
+        return body
+
+
+class DownloadTests(unittest.TestCase):
+    def test_partial_download_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            installer, "_urlopen", return_value=FakeDownload(b"te", length=4)
+        ):
+            with self.assertRaisesRegex(RuntimeError, "не полностью"):
+                installer._download_file("https://example.invalid/a.zip", Path(tmp) / "a.zip", print)
+
+    def test_release_zip_is_unpacked_from_its_single_folder(self):
+        import io
+        import zipfile
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as bundle:
+            bundle.writestr("zapret-1.0/service.bat", "@echo off")
+            bundle.writestr("zapret-1.0/bin/winws.exe", "binary")
+        release = json.dumps({"tag_name": "v1.0", "assets": []}).encode("utf-8")
+        bodies = {
+            installer.ZAPRET_RELEASE_API: FakeDownload(release),
+        }
+
+        def fake_urlopen(request, timeout):
+            url = request.full_url
+            if url in bodies:
+                return bodies[url]
+            return FakeDownload(buffer.getvalue())
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            installer, "_urlopen", side_effect=fake_urlopen
+        ):
+            target = Path(tmp) / "zapret"
+            installer.download_zapret(target, print)
+            self.assertTrue((target / "service.bat").is_file())
+            self.assertTrue((target / "bin" / "winws.exe").is_file())
+            self.assertFalse((target / "zapret-1.0").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

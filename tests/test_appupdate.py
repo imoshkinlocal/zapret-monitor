@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from core import appupdate
 
@@ -178,6 +179,17 @@ class DownloadTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(appupdate.UpdateError, "неполный"):
                 appupdate.download_setup(release, tmp)
+
+    def test_download_cleans_up_when_connection_breaks(self):
+        release = self._release()
+        broken = FakeResponse(b"te", length=4)
+        broken.read = Mock(side_effect=http.client.IncompleteRead(b"te", 2))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            appupdate.urllib.request, "urlopen", return_value=broken
+        ):
+            with self.assertRaisesRegex(appupdate.UpdateError, "Не удалось скачать"):
+                appupdate.download_setup(release, tmp)
+            self.assertFalse((Path(tmp) / "ZapretMonitorSetup.exe").exists())
 
 
 class InstallHandoffTests(unittest.TestCase):

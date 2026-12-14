@@ -225,7 +225,7 @@ def download_setup(
                             progress(done, total)
                         except Exception:  # noqa: BLE001
                             pass
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except Exception as exc:  # noqa: BLE001 - сеть, диск, обрезанный ответ
         destination.unlink(missing_ok=True)
         raise UpdateError(f"Не удалось скачать установщик: {exc}") from exc
 
@@ -253,7 +253,11 @@ def schedule_install(
     that the running application still holds open.
     """
     setup_path = Path(setup_path)
-    script = Path(tempfile.gettempdir()) / "zapret-monitor-update.cmd"
+    handle, name = tempfile.mkstemp(
+        prefix="zapret-monitor-update-", suffix=".cmd", dir=tempfile.gettempdir()
+    )
+    os.close(handle)
+    script = Path(name)
     lines = ["@echo off", "chcp 65001 >nul"]
     if pid:
         lines += [

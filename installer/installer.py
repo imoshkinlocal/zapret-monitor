@@ -407,9 +407,9 @@ def write_config(zapret_dir: Path, autostart: bool) -> None:
         data["start_with_windows"] = True
     elif "start_with_windows" not in data:
         data["start_with_windows"] = False
-    config_file.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    tmp = config_file.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, config_file)
 
 
 def create_shortcut(install_dir: Path, log) -> str:
@@ -448,16 +448,36 @@ def remove_autostart(log) -> None:
     log("Автозапуск при входе в Windows отключён.")
 
 
+def autostart_run_level(install_dir: Path) -> str:
+    """Elevate the task only from a folder the current user cannot rewrite.
+
+    A writable folder would let any user-level program swap the exe and run
+    as administrator at the next logon. The app asks for elevation itself.
+    """
+    try:
+        resolved = install_dir.resolve()
+    except OSError:
+        return "Limited"
+    protected = os.environ.get("ProgramFiles", r"C:\Program Files")
+    try:
+        if resolved.is_relative_to(Path(protected).resolve()):
+            return "Highest"
+    except OSError:
+        pass
+    return "Limited"
+
+
 def create_autostart(install_dir: Path, log) -> None:
     exe = install_dir / "ZapretMonitor.exe"
+    run_level = autostart_run_level(install_dir)
     script = (
         "$ErrorActionPreference='Stop';"
         "$user=[System.Security.Principal.WindowsIdentity]::GetCurrent().Name;"
         f"$action=New-ScheduledTaskAction -Execute {ps_quote(exe)} "
         f"-Argument '--tray' -WorkingDirectory {ps_quote(install_dir)};"
         "$trigger=New-ScheduledTaskTrigger -AtLogOn -User $user;"
-        "$principal=New-ScheduledTaskPrincipal -UserId $user "
-        "-LogonType Interactive -RunLevel Highest;"
+        f"$principal=New-ScheduledTaskPrincipal -UserId $user "
+        f"-LogonType Interactive -RunLevel {run_level};"
         f"Register-ScheduledTask -TaskName {ps_quote(TASK_NAME)} "
         "-Action $action -Trigger $trigger -Principal $principal "
         "-Description 'Zapret Monitor: запуск при входе в Windows' -Force | Out-Null;"
@@ -481,6 +501,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     exit
 }
 $install = Split-Path -Parent $PSCommandPath
+if (-not (Test-Path -LiteralPath (Join-Path $install 'ZapretMonitor.exe'))) { exit }
 Unregister-ScheduledTask -TaskName 'Zapret Monitor' -Confirm:$false
 $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Zapret Monitor.lnk'
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Zapret Monitor.lnk'
@@ -869,6 +890,10 @@ class InstallerApp:
         install_dir = Path(self.install_edit.get().strip())
         zapret_dir = Path(self.zapret_edit.get().strip())
         allow_download = self.download_zapret.get()
+        problem = install_dir_problem(install_dir, zapret_dir)
+        if problem:
+            messagebox.showerror(SETUP_TITLE, problem, parent=self.root)
+            return
         existing = find_installed_monitor()
         if existing is not None and not monitor_ready(install_dir):
             try:
@@ -917,43 +942,16 @@ class InstallerApp:
             log(f"Установка в {install_dir}")
             if not zapret_ready(zapret_dir) and options["download_zapret"]:
                 download_zapret(zapret_dir, log)
-            if not zapret_ready(zapret_dir):
-                raise RuntimeError(
-                    f"Папка zapret не готова: {zapret_dir}\n"
-                    "В ней нет service.bat."
-                )
-            copy_payload(install_dir, log)
             self.queue.put(("progress", 30))
-
-            write_uninstaller(install_dir)
-            log("Записываю настройки…")
-            write_config(zapret_dir, options["with_autostart"])
-            self.queue.put(("progress", 45))
-
-            if options["with_git"]:
-                ensure_git(log)
-            self.queue.put(("progress", 65))
-
-            if options["with_shortcut"]:
-                create_shortcut(install_dir, log)
-            self.queue.put(("progress", 78))
-
-            if options["with_autostart"]:
-                create_autostart(install_dir, log)
-            self.queue.put(("progress", 90))
-
-            try:
-                register_uninstall(install_dir)
-                log("Запись добавлена в «Программы и компоненты».")
-            except OSError as exc:
-                log(f"Не удалось добавить запись удаления: {exc}")
-
-            if options["launch"]:
-                log("Запускаю Zapret Monitor…")
-                subprocess.Popen(
-                    [str(install_dir / "ZapretMonitor.exe")], cwd=str(install_dir)
-                )
-
+            install(
+                install_dir,
+                zapret_dir,
+                options["with_git"],
+                options["with_shortcut"],
+                options["with_autostart"],
+                options["launch"],
+                log,
+            )
             self.queue.put(("progress", 100))
             log("Готово. Установка завершена.")
             time.sleep(0.6)
@@ -962,6 +960,22 @@ class InstallerApp:
         except Exception as exc:  # noqa: BLE001
             self.queue.put(("error", str(exc)))
             self.queue.put(("done", None))
+
+
+def install_dir_problem(install_dir: Path, zapret_dir: Path) -> str:
+    """Return why the folder cannot hold the monitor, or an empty string."""
+    if not str(install_dir).strip() or str(install_dir) == ".":
+        return "Укажите папку установки."
+    try:
+        resolved = install_dir.resolve()
+        zapret = zapret_dir.resolve()
+    except OSError as exc:
+        return f"Не удалось открыть папку установки: {exc}"
+    if resolved.parent == resolved:
+        return "Нельзя ставить Zapret Monitor в корень диска. Выберите отдельную папку."
+    if resolved == zapret or resolved in zapret.parents or zapret in resolved.parents:
+        return "Папка установки совпадает с папкой zapret или лежит внутри неё. Выберите другую."
+    return ""
 
 
 def resolve_install_dir(requested: str = "") -> Path:

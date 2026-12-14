@@ -162,19 +162,6 @@ def restore_ipset(zapret_dir: str | Path) -> None:
         pass
 
 
-def _kill_winws() -> None:
-    for name in winutil.WINWS_EXE_NAMES:
-        try:
-            subprocess.run(
-                ["taskkill.exe", "/IM", name, "/F"],
-                capture_output=True,
-                creationflags=CREATE_NO_WINDOW,
-                timeout=20,
-            )
-        except Exception:
-            pass
-
-
 def _config_filename(name: str) -> str:
     clean = normalize(name)
     return clean if clean.lower().endswith(".bat") else clean + ".bat"
@@ -278,7 +265,7 @@ def run_test(
     thread.join(timeout=5)
 
     if cancelled:
-        _kill_winws()
+        winutil.kill_winws()
         restore_ipset(root)
 
     result_path = find_result_file(results_dir, started)
@@ -407,7 +394,7 @@ def install_strategy(zapret_dir: str | Path, name: str, log=None, timeout: int =
                 marker = position
         if marker < 0:
             return False
-        return any(line.strip().lower().startswith("0. exit") for line in lines[marker + 1 :])
+        return any(line.strip().startswith("0.") for line in lines[marker + 1 :])
 
     confirmed = False
     deadline = time.monotonic() + timeout

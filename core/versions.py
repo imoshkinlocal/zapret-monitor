@@ -6,7 +6,7 @@ import json
 import re
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 RAW_VERSION_URL = (
@@ -35,7 +35,6 @@ class ReleaseInfo:
     body: str = ""
     zip_url: str = ""
     prerelease: bool = False
-    assets: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -111,11 +110,6 @@ def remote_version(timeout: int = 15) -> str:
     return raw.splitlines()[0].strip()
 
 
-def parse_version(value: str) -> tuple[int, ...]:
-    parts = [int(item) for item in re.findall(r"\d+", value or "")]
-    return tuple(parts) if parts else (0,)
-
-
 _NUMBERED = re.compile(r"(\d+)([A-Za-z]*)")
 
 
@@ -175,10 +169,8 @@ def _release_from_payload(payload: dict) -> ReleaseInfo:
     for asset in payload.get("assets") or []:
         name = str(asset.get("name") or "")
         url = str(asset.get("browser_download_url") or "")
-        if name and url:
-            release.assets[name] = url
-            if name.lower().endswith(".zip"):
-                release.zip_url = url
+        if name.lower().endswith(".zip") and url:
+            release.zip_url = url
     return release
 
 

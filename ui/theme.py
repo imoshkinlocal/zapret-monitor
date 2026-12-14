@@ -406,9 +406,9 @@ QPlainTextEdit { color: @log@; font-family: "Consolas"; font-size: 13px; padding
 QTableWidget { gridline-color: @grid@; alternate-background-color: @alternate@; }
 QTableWidget::item { padding: 6px 10px; border-bottom: 1px solid @grid@; }
 QTableWidget::item:selected { background: @selection@; color: @selection_text@; }
-QHeaderView::section { background: @header@; color: @header_text@; border: none;
+QHeaderView::section { background: @alternate@; color: @muted@; border: none;
     padding: 10px; font-size: 13px; font-weight: 600; }
-QTableCornerButton::section { background: @header@; border: none; }
+QTableCornerButton::section { background: @alternate@; border: none; }
 QListWidget::item { padding: 8px; }
 QListWidget::item:selected { background: @selection@; color: @selection_text@; }
 QProgressBar { background: @progress_bg@; border: 1px solid @border@; border-radius: 6px;

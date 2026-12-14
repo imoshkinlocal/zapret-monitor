@@ -52,6 +52,17 @@ class MergedHostsTextTests(HostsTextFixture):
         self.assertIn("3.3.3.3 draft.site", text)
         self.assertNotIn("9.9.9.9 custom.site", text)
 
+    def test_removed_extra_entry_leaves_hosts(self):
+        self.hosts.write_text(
+            "127.0.0.1 localhost\n"
+            f"{maintenance.HOSTS_BEGIN}\n9.9.9.9 custom.site\n{maintenance.HOSTS_END}\n",
+            encoding="utf-8",
+        )
+        maintenance.apply_extra_hosts("1.1.1.1 keep.site")
+        text = maintenance.read_hosts()
+        self.assertNotIn("custom.site", text)
+        self.assertIn("1.1.1.1 keep.site", text)
+
     def test_empty_content_removes_the_block(self):
         text = maintenance.merged_hosts_text("", extra="")
         self.assertNotIn(maintenance.HOSTS_BEGIN, text)
@@ -169,6 +180,18 @@ class EnvironmentChecksTests(unittest.TestCase):
             maintenance.CheckItem("warn", "Служба", action="Запустите её").text,
             "Служба. Запустите её.",
         )
+
+
+class PortRangeTests(unittest.TestCase):
+    def test_accepts_ports_and_ranges(self):
+        for value in ("80", "1024-65535", "443,1000-2000", "1-1"):
+            with self.subTest(value=value):
+                self.assertTrue(maintenance.valid_port_range(value))
+
+    def test_rejects_leading_zeros_and_bad_ranges(self):
+        for value in ("080", "0", "70000", "2000-1000", "1-", "abc", ""):
+            with self.subTest(value=value):
+                self.assertFalse(maintenance.valid_port_range(value))
 
 
 if __name__ == "__main__":

@@ -7,16 +7,14 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from . import strategies
+
 ANALYTICS_MARKER = "=== ANALYTICS ==="
 BEST_MARKER = "Best strategy:"
 _SCORE_RE = re.compile(r"([A-Za-z][A-Za-z ]*?)\s*:\s*(\d+)")
 
 
-def normalize_name(name: str) -> str:
-    clean = (name or "").strip()
-    if clean.lower().endswith(".bat"):
-        clean = clean[:-4]
-    return clean
+normalize_name = strategies.normalize
 
 
 @dataclass
