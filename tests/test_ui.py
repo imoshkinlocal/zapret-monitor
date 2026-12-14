@@ -201,6 +201,56 @@ class InterfaceTests(unittest.TestCase):
         self.assertTrue(self.window.operation.isHidden())
         self.assertTrue(self.window.btn_full.isEnabled())
 
+    def test_update_offer_buttons_are_disabled_while_updating(self):
+        self.window.local_version = "1.10.4"
+        self.window.update_info = versions.UpdateInfo(
+            local="1.10.4", remote="2.0.0", available=True
+        )
+        self.window._apply_status_view()
+        self.window._update_active = True
+        self.window._set_busy(True)
+        self.assertFalse(self.window.btn_zapret_offer.isEnabled())
+        self.assertFalse(self.window.btn_monitor_offer.isEnabled())
+        self.assertEqual(
+            self.window.btn_zapret_offer.text(), "Обновляется…"
+        )
+        self.window._update_active = False
+        self.window._set_busy(False)
+        self.assertTrue(self.window.btn_zapret_offer.isEnabled())
+        self.assertTrue(self.window.btn_monitor_offer.isEnabled())
+        self.assertEqual(
+            self.window.btn_zapret_offer.text(), "Обновить zapret"
+        )
+
+    def test_monitor_download_disables_offer_button(self):
+        release = appupdate.MonitorRelease(
+            tag="v1.3.0",
+            html_url="https://example.invalid/v1.3.0",
+            setup=appupdate.SetupAsset(
+                name=appupdate.SETUP_NAME,
+                url="https://example.invalid/setup.exe",
+            ),
+        )
+        update = appupdate.MonitorUpdate(
+            local="1.2.1", remote="1.3.0", available=True, release=release
+        )
+        self.window._monitor_download_running = False
+        with patch.object(sys, "frozen", True, create=True), patch(
+            "ui.main_window.threading.Thread"
+        ) as thread:
+            self.window._download_monitor_update(update)
+        self.assertFalse(self.window.btn_monitor_offer.isEnabled())
+        self.assertEqual(
+            self.window.btn_monitor_offer.text(), "Скачивается…"
+        )
+        thread.return_value.start.assert_called_once()
+        with patch.object(QMessageBox, "warning"):
+            self.window._on_monitor_download_done(None, "network")
+        self.assertTrue(self.window.btn_monitor_offer.isEnabled())
+        self.assertEqual(
+            self.window.btn_monitor_offer.text(), "Обновить Zapret Monitor"
+        )
+
     def test_read_only_mode(self):
         self.window.admin = False
         self.window._set_busy(False)

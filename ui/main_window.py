@@ -1457,6 +1457,20 @@ class MainWindow(QMainWindow):
         self.progress.setFormat(f"{percent}%  ·  {done} из {total}")
         self.progress.setValue(percent)
 
+    def _refresh_update_offer_buttons(self) -> None:
+        busy = bool(getattr(self, "_busy", False))
+        updating = bool(getattr(self, "_update_active", False))
+        downloading = bool(getattr(self, "_monitor_download_running", False))
+        enabled = not busy and not downloading
+        self.btn_zapret_offer.setEnabled(enabled)
+        self.btn_monitor_offer.setEnabled(enabled)
+        self.btn_zapret_offer.setText(
+            "Обновляется…" if updating else "Обновить zapret"
+        )
+        self.btn_monitor_offer.setText(
+            "Скачивается…" if downloading else "Обновить Zapret Monitor"
+        )
+
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
         self.operation.setVisible(busy)
@@ -1485,6 +1499,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Выполняется операция…")
         else:
             self.statusBar().showMessage("Готово")
+        self._refresh_update_offer_buttons()
 
     def _start_task(self, title: str, func, on_ok, cancellable: bool = False) -> None:
         if self.worker is not None:
@@ -1983,6 +1998,7 @@ class MainWindow(QMainWindow):
             self._open_release_page(update)
             return
         self._monitor_download_running = True
+        self._refresh_update_offer_buttons()
         self.statusBar().showMessage("Скачиваю установщик Zapret Monitor…")
         self.append_log(
             f"[monitor] Скачиваю установщик {update.remote_label}…"
@@ -2002,6 +2018,7 @@ class MainWindow(QMainWindow):
 
     def _on_monitor_download_done(self, path: Path | None, error: str) -> None:
         self._monitor_download_running = False
+        self._refresh_update_offer_buttons()
         self.statusBar().clearMessage()
         if error or path is None:
             self.append_log(f"[ERROR] Установщик не скачан: {error}")
