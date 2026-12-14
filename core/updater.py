@@ -32,6 +32,7 @@ GIT_REMOTE = REPO_URL + ".git"
 PRESERVE_EXACT = (
     "utils/check_updates.enabled",
     "utils/game_filter.enabled",
+    "utils/youtube_ws.enabled",
     f"utils/{HEADLESS_NAME}",
 )
 PRESERVE_DIRS = ("utils/test results",)

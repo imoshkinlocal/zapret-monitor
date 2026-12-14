@@ -52,6 +52,13 @@ GAME_MODES = {
     "tcp": "только TCP",
     "udp": "только UDP",
 }
+YOUTUBE_WS_MODES = {
+    "disabled": "Выключен",
+    "ws-fake": "ws-fake — фейк и перестановка",
+    "ws-disorder": "ws-disorder — перестановка (по умолчанию)",
+    "ws-disorder2": "ws-disorder2 — перестановка, другой набор позиций",
+}
+DEFAULT_YOUTUBE_WS_MODE = "ws-disorder"
 DEFAULT_TCP_RANGE = "1024-65535"
 DEFAULT_UDP_RANGE = "1024-65535"
 
@@ -259,6 +266,58 @@ def save_game_filter(
     flag.parent.mkdir(parents=True, exist_ok=True)
     text = f"mode={mode}\r\ntcp={tcp}\r\nudp={udp}\r\n"
     flag.write_text(text, encoding="utf-8", newline="")
+
+
+# ------------------------------------------------------------- youtube ws
+def _youtube_ws_flag(root: str | Path) -> Path:
+    return Path(root) / "utils" / "youtube_ws.enabled"
+
+
+def youtube_ws_supported(root: str | Path) -> bool:
+    """Whether the installed ``service.bat`` knows about YouTube WS."""
+    try:
+        text = (Path(root) / "service.bat").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except OSError:
+        return False
+    return "youtube_ws.enabled" in text.lower()
+
+
+def youtube_ws_status(root: str | Path) -> str:
+    """Return the mode ``service.bat`` would use for YouTube WS.
+
+    Upstream treats a missing flag file as ``ws-disorder`` and falls back to
+    ``disabled`` for empty or unknown values.
+    """
+    flag = _youtube_ws_flag(root)
+    if not flag.is_file():
+        return DEFAULT_YOUTUBE_WS_MODE
+    try:
+        text = flag.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "disabled"
+    mode = ""
+    for line in text.splitlines():
+        match = re.fullmatch(
+            r"mode=([a-z][a-z0-9-]*)", line.strip(), re.IGNORECASE
+        )
+        if match:
+            mode = match.group(1).lower()
+    return mode if mode in YOUTUBE_WS_MODES else "disabled"
+
+
+def set_youtube_ws_mode(root: str | Path, mode: str) -> None:
+    if mode not in YOUTUBE_WS_MODES:
+        raise MaintenanceError(f"Неизвестный режим YouTube WS: {mode}")
+    flag = _youtube_ws_flag(root)
+    try:
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text(f"mode={mode}\r\n", encoding="utf-8", newline="")
+    except OSError as exc:
+        raise MaintenanceError(
+            f"Не удалось сохранить настройку YouTube WS: {exc}"
+        ) from exc
 
 
 def check_updates_enabled(root: str | Path) -> bool:
@@ -896,6 +955,19 @@ def environment_checks(root: str | Path) -> list[CheckItem]:
         "missing": "файл отсутствует",
     }
     add("info", "IPSet", labels.get(status, status))
+
+    if youtube_ws_supported(root):
+        youtube_mode = youtube_ws_status(root)
+        if youtube_mode == "disabled":
+            add("ok", "YouTube WS выключен")
+        else:
+            add(
+                "warn",
+                "YouTube WS включён",
+                f"Режим: {youtube_mode}. Статус YouTube Video Redirect "
+                "в тестах может быть неточным",
+                "Проверяйте воспроизведение видео вручную",
+            )
 
     try:
         hosts = hosts_state()

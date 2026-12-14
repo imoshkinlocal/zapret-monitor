@@ -76,8 +76,15 @@ GUI для [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-
   предупреждение. Окно обслуживания разбито на вкладки:
   - «Фильтры»: IPSet (режимы «загруженный список», «заглушка
     `203.0.113.113/32`» и «пустой файл», обновление `ipset-all.txt` с GitHub),
-    игровой фильтр (TCP/UDP и диапазоны портов в `utils\game_filter.enabled`) и
-    проверка обновлений zapret.
+    игровой фильтр (TCP/UDP и диапазоны портов в `utils\game_filter.enabled`),
+    YouTube WS (режимы `disabled`, `ws-fake`, `ws-disorder`, `ws-disorder2` в
+    `utils\youtube_ws.enabled`) и проверка обновлений zapret.
+    YouTube WS — дополнительный профиль zapret для загрузки видео YouTube через
+    `googlevideo.com`: он меняет размер TCP-окна (`wssize`) и обходит DPI.
+    В zapret 2.0.0 профиль включён по умолчанию в режиме `ws-disorder`. После
+    смены режима перезапустите службу («Стратегии» → «Сделать текущей»). Пока
+    YouTube WS включён, статус `YouTube Video Redirect` в тестах может быть
+    неточным, поэтому воспроизведение видео проверяют вручную.
   - «Hosts»: проверка и запись блока zapret в
     `C:\Windows\System32\drivers\etc\hosts` между маркерами, остальные строки не
     трогаются. Перед записью и удалением показывается сравнение: какие строки
@@ -93,7 +100,9 @@ GUI для [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-
     файлом из `bin`.
   - «Диагностика»: BFE, прокси, TCP timestamps, конфликтующие программы
     (AdGuard, Killer, Intel Connectivity, Check Point, SmartByte), состояние
-    hosts и ipset; кнопка включения меток времени TCP.
+    hosts и ipset, режим YouTube WS (включённый режим помечается
+    предупреждением о неточном статусе `YouTube Video Redirect` в тестах);
+    кнопка включения меток времени TCP.
 
   На вкладке «Обслуживание» и в меню «Ещё…» есть «Проверка окружения».
   Проверка запускается одной кнопкой в отдельном окне. Она смотрит права
@@ -355,9 +364,9 @@ run.bat
   `git checkout -f -B main <тег>`. Обычные списки `lists/*.txt` объединяются с
   локальными правками. Файлы, в имени которых есть `hosts` или `ipset` (без
   учёта регистра), обновляются из релиза без объединения, включая
-  `ipset-exclude-user.txt`. Результаты тестов, `game_filter.enabled` и
-  `check_updates.enabled` сохраняются. Текстовые и конфигурационные файлы,
-  которых больше нет в новом релизе, удаляются.
+  `ipset-exclude-user.txt`. Результаты тестов, `game_filter.enabled`,
+  `youtube_ws.enabled` и `check_updates.enabled` сохраняются. Текстовые и
+  конфигурационные файлы, которых больше нет в новом релизе, удаляются.
 - Если git нет, приложение скачивает release ZIP (около 1,3 МБ) и распаковывает
   его поверх. Устаревшие `.bat` и текстовые файлы тоже удаляются.
 - Проверка версии учитывает pre-release, например `2.0.0-rc2`. GitHub отдаёт их

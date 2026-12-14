@@ -1275,6 +1275,42 @@ class InterfaceTests(unittest.TestCase):
         save_extra.assert_called_once()
         apply_hosts.assert_called_once_with("2.2.2.2 new.site")
 
+    def test_maintenance_youtube_ws_saves_selected_mode(self):
+        (self.root / "service.bat").write_text(
+            "set \"YoutubeWSFile=%~dp0utils\\youtube_ws.enabled\"",
+            encoding="utf-8",
+        )
+        (self.root / "utils").mkdir()
+        flag = self.root / "utils" / "youtube_ws.enabled"
+        flag.write_text("mode=ws-fake\n", encoding="utf-8")
+        with patch.object(maintenance, "read_extra_hosts", return_value=""), \
+             patch.object(maintenance, "hosts_state", return_value="current"):
+            dialog = MaintenanceDialog(str(self.root), self.window)
+        self.addCleanup(dialog.deleteLater)
+        self.assertTrue(dialog.youtube_ws_mode.isEnabled())
+        self.assertTrue(dialog.youtube_ws_save.isEnabled())
+        self.assertEqual(dialog.youtube_ws_mode.currentData(), "ws-fake")
+        self.assertIn("ws-fake", dialog.youtube_ws_status.text())
+        index = dialog.youtube_ws_mode.findData("ws-disorder2")
+        dialog.youtube_ws_mode.setCurrentIndex(index)
+        with patch.object(QMessageBox, "warning") as warning:
+            dialog._apply_youtube_ws()
+        warning.assert_not_called()
+        self.assertEqual(
+            flag.read_text(encoding="utf-8").strip(), "mode=ws-disorder2"
+        )
+        self.assertIn("ws-disorder2", dialog.youtube_ws_status.text())
+        self.assertIn("Перезапустите службу", dialog.notice.text.text())
+
+    def test_maintenance_youtube_ws_disabled_for_old_zapret(self):
+        with patch.object(maintenance, "read_extra_hosts", return_value=""), \
+             patch.object(maintenance, "hosts_state", return_value="current"):
+            dialog = MaintenanceDialog(str(self.root), self.window)
+        self.addCleanup(dialog.deleteLater)
+        self.assertFalse(dialog.youtube_ws_mode.isEnabled())
+        self.assertFalse(dialog.youtube_ws_save.isEnabled())
+        self.assertIn("не поддерживает YouTube WS", dialog.youtube_ws_status.text())
+
     def test_apply_hosts_skips_unchanged_file(self):
         with patch.object(maintenance, "read_extra_hosts", return_value=""), \
              patch.object(maintenance, "hosts_state", return_value="current"):

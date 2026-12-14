@@ -181,6 +181,93 @@ class EnvironmentChecksTests(unittest.TestCase):
             "Служба. Запустите её.",
         )
 
+    def test_enabled_youtube_ws_warns_about_video_redirect_tests(self):
+        (self.root / "service.bat").write_text(
+            "set \"YoutubeWSFile=%~dp0utils\\youtube_ws.enabled\"",
+            encoding="utf-8",
+        )
+        (self.root / "utils").mkdir()
+        (self.root / "utils" / "youtube_ws.enabled").write_text(
+            "mode=ws-disorder\n", encoding="utf-8"
+        )
+        items = self.titles(self._run_checks())
+        item = items["YouTube WS включён"]
+        self.assertEqual(item.level, "warn")
+        self.assertIn("ws-disorder", item.detail)
+        self.assertIn("YouTube Video Redirect", item.detail)
+        self.assertIn("вручную", item.action)
+
+    def test_disabled_youtube_ws_is_reported_as_ok(self):
+        (self.root / "service.bat").write_text(
+            "set \"YoutubeWSFile=%~dp0utils\\youtube_ws.enabled\"",
+            encoding="utf-8",
+        )
+        (self.root / "utils").mkdir()
+        (self.root / "utils" / "youtube_ws.enabled").write_text(
+            "mode=disabled\n", encoding="utf-8"
+        )
+        items = self.titles(self._run_checks())
+        self.assertEqual(items["YouTube WS выключен"].level, "ok")
+
+    def test_youtube_ws_check_is_hidden_for_old_zapret(self):
+        items = self.titles(self._run_checks())
+        self.assertNotIn("YouTube WS включён", items)
+        self.assertNotIn("YouTube WS выключен", items)
+
+
+class YoutubeWsTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.flag = self.root / "utils" / "youtube_ws.enabled"
+
+    def test_missing_file_matches_upstream_default(self):
+        self.assertEqual(maintenance.youtube_ws_status(self.root), "ws-disorder")
+
+    def test_round_trip_all_modes(self):
+        for mode in maintenance.YOUTUBE_WS_MODES:
+            with self.subTest(mode=mode):
+                maintenance.set_youtube_ws_mode(self.root, mode)
+                self.assertEqual(
+                    self.flag.read_text(encoding="utf-8").strip(),
+                    f"mode={mode}",
+                )
+                self.assertEqual(maintenance.youtube_ws_status(self.root), mode)
+
+    def test_empty_or_unknown_value_falls_back_to_disabled(self):
+        self.flag.parent.mkdir(parents=True)
+        for text in ("", "mode=unknown\n", "enabled\n"):
+            with self.subTest(text=text):
+                self.flag.write_text(text, encoding="utf-8")
+                self.assertEqual(
+                    maintenance.youtube_ws_status(self.root), "disabled"
+                )
+
+    def test_parser_is_case_insensitive_and_uses_last_mode_line(self):
+        self.flag.parent.mkdir(parents=True)
+        self.flag.write_text(
+            "MODE=WS-FAKE\r\n# comment\r\nmode=ws-disorder2\r\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            maintenance.youtube_ws_status(self.root), "ws-disorder2"
+        )
+
+    def test_rejects_unknown_mode(self):
+        with self.assertRaises(maintenance.MaintenanceError):
+            maintenance.set_youtube_ws_mode(self.root, "bogus")
+        self.assertFalse(self.flag.exists())
+
+    def test_support_is_detected_from_service_bat(self):
+        (self.root / "service.bat").write_text("rem fixture", encoding="utf-8")
+        self.assertFalse(maintenance.youtube_ws_supported(self.root))
+        (self.root / "service.bat").write_text(
+            "set \"YoutubeWSFile=%~dp0utils\\youtube_ws.enabled\"",
+            encoding="utf-8",
+        )
+        self.assertTrue(maintenance.youtube_ws_supported(self.root))
+
 
 class PortRangeTests(unittest.TestCase):
     def test_accepts_ports_and_ranges(self):

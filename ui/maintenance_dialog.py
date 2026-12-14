@@ -125,6 +125,34 @@ class MaintenanceDialog(QDialog):
         game_layout.addWidget(apply_game, 3, 1)
         layout.addWidget(game_box)
 
+        youtube_box = QGroupBox("YouTube WS")
+        youtube_layout = QGridLayout(youtube_box)
+        youtube_layout.setHorizontalSpacing(10)
+        youtube_layout.setVerticalSpacing(8)
+        self.youtube_ws_status = QLabel("—")
+        self.youtube_ws_status.setObjectName("sub")
+        self.youtube_ws_status.setWordWrap(True)
+        youtube_layout.addWidget(self.youtube_ws_status, 0, 0, 1, 2)
+        youtube_layout.addWidget(QLabel("Режим:"), 1, 0)
+        self.youtube_ws_mode = QComboBox()
+        for key, label in maintenance.YOUTUBE_WS_MODES.items():
+            self.youtube_ws_mode.addItem(label, key)
+        youtube_layout.addWidget(self.youtube_ws_mode, 1, 1)
+        youtube_hint = QLabel(
+            "Дополнительный профиль zapret для загрузки видео YouTube "
+            "(googlevideo.com): меняет размер TCP-окна (wssize) и обходит DPI. "
+            "В zapret 2.0.0 по умолчанию включён ws-disorder. Пока режим "
+            "включён, статус YouTube Video Redirect в тестах может быть "
+            "неточным — проверяйте воспроизведение видео вручную."
+        )
+        youtube_hint.setWordWrap(True)
+        youtube_hint.setObjectName("sub")
+        youtube_layout.addWidget(youtube_hint, 2, 0, 1, 2)
+        self.youtube_ws_save = QPushButton("Сохранить YouTube WS")
+        self.youtube_ws_save.clicked.connect(self._apply_youtube_ws)
+        youtube_layout.addWidget(self.youtube_ws_save, 3, 1)
+        layout.addWidget(youtube_box)
+
         updates_box = QGroupBox("Проверка обновлений zapret")
         updates_layout = QVBoxLayout(updates_box)
         self.check_updates_box = QCheckBox(
@@ -155,6 +183,19 @@ class MaintenanceDialog(QDialog):
         self.game_mode.setCurrentIndex(max(0, index))
         self.game_tcp.setText(data["tcp"])
         self.game_udp.setText(data["udp"])
+
+        supported = maintenance.youtube_ws_supported(self._root)
+        self.youtube_ws_mode.setEnabled(supported)
+        self.youtube_ws_save.setEnabled(supported)
+        if supported:
+            mode = maintenance.youtube_ws_status(self._root)
+            index = self.youtube_ws_mode.findData(mode)
+            self.youtube_ws_mode.setCurrentIndex(max(0, index))
+            self.youtube_ws_status.setText(f"Сейчас: {mode}")
+        else:
+            self.youtube_ws_status.setText(
+                "Недоступно: установленная версия zapret не поддерживает YouTube WS."
+            )
 
         self.check_updates_box.blockSignals(True)
         self.check_updates_box.setChecked(
@@ -205,6 +246,19 @@ class MaintenanceDialog(QDialog):
         self.notice.show_message(
             "Игровой фильтр",
             "Сохранено. Перезапустите службу, чтобы применить.",
+        )
+
+    def _apply_youtube_ws(self) -> None:
+        mode = str(self.youtube_ws_mode.currentData())
+        try:
+            maintenance.set_youtube_ws_mode(self._root, mode)
+        except maintenance.MaintenanceError as exc:
+            QMessageBox.warning(self, "YouTube WS", str(exc))
+            return
+        self._refresh_filters()
+        self.notice.show_message(
+            "YouTube WS",
+            "Режим сохранён. Перезапустите службу, чтобы применить.",
         )
 
     def _toggle_check_updates(self, enabled: bool) -> None:

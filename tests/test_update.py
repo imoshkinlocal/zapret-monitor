@@ -271,12 +271,18 @@ class SafeUpdateTests(UpdateFixture):
 
     def test_preservation_covers_control_flags_not_upstream_ipsets(self):
         self.write("utils/game_filter.enabled", b"enabled")
+        self.write("utils/youtube_ws.enabled", b"mode=ws-disorder")
         self.write("lists/ipset-all.txt", b"old ipset")
         snapshot = updater._snapshot_preserved(self.root)
         self.write("utils/game_filter.enabled", b"changed")
+        self.write("utils/youtube_ws.enabled", b"mode=disabled")
         self.write("lists/ipset-all.txt", b"new ipset")
         updater._restore_preserved(self.root, snapshot)
         self.assertEqual((self.root / "utils/game_filter.enabled").read_bytes(), b"enabled")
+        self.assertEqual(
+            (self.root / "utils/youtube_ws.enabled").read_bytes(),
+            b"mode=ws-disorder",
+        )
         self.assertEqual((self.root / "lists/ipset-all.txt").read_bytes(), b"new ipset")
 
 
