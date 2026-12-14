@@ -681,6 +681,32 @@ class InterfaceTests(unittest.TestCase):
         visible = [table.item(row, 0).text() for row in range(table.rowCount()) if not table.isRowHidden(row)]
         self.assertEqual(visible, [self.names[0]])
 
+    def test_service_subtitle_resets_red_tone_when_winws2_is_running(self):
+        with patch.object(winutil, "service_binary_missing", return_value=True), \
+             patch.object(winutil, "service_binary", return_value=Path("winws.exe")):
+            self.window.service_state = "STOPPED"
+            self.window.winws = False
+            self.window._apply_status_view()
+        self.assertEqual(self.window.lbl_service_sub.property("tone"), "error")
+        self.assertIn("файл отсутствует", self.window.lbl_service_sub.text())
+
+        with patch.object(winutil, "service_binary_missing", return_value=False):
+            self.window.service_state = "RUNNING"
+            self.window.winws = True
+            self.window.winws_exe = "winws2.exe"
+            self.window._apply_status_view()
+        self.assertIn("winws2.exe: работает", self.window.lbl_service_sub.text())
+        self.assertEqual(self.window.lbl_service_sub.property("tone"), "success")
+        self.assertEqual(self.window.lbl_service.property("tone"), "success")
+
+    def test_service_subtitle_is_muted_when_service_is_stopped(self):
+        with patch.object(winutil, "service_binary_missing", return_value=False):
+            self.window.service_state = "STOPPED"
+            self.window.winws = False
+            self.window._apply_status_view()
+        self.assertEqual(self.window.lbl_service_sub.property("tone"), "muted")
+        self.assertEqual(self.window.lbl_service.property("tone"), "warning")
+
     def test_light_and_dark_palettes_have_live_semantic_colors(self):
         for mode in ("light", "dark"):
             apply_theme(self.qt, mode)

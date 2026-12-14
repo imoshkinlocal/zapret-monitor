@@ -2194,16 +2194,22 @@ class MainWindow(QMainWindow):
             self.lbl_service_sub.setText(
                 f"{getattr(self, 'winws_exe', '') or winutil.WINWS_EXE_NAMES[0]}: работает"
             )
+            set_tone(
+                self.lbl_service_sub,
+                "success" if self.service_state == "RUNNING" else "warning",
+            )
         elif missing_binary:
             binary = winutil.service_binary()
             self.lbl_service_sub.setText(
                 f"{binary.name if binary else 'winws.exe'}: файл отсутствует — "
                 "служба не запустится. Переустановите стратегию на вкладке «Стратегии»."
             )
+            set_tone(self.lbl_service_sub, "error")
         else:
             self.lbl_service_sub.setText(
                 f"{winutil.WINWS_EXE_NAMES[0]} / {winutil.WINWS_EXE_NAMES[1]}: не найден"
             )
+            set_tone(self.lbl_service_sub, "muted")
         if self.service_state == "RUNNING":
             set_tone(self.lbl_service, "success")
             tray_color = GREEN
@@ -2214,7 +2220,6 @@ class MainWindow(QMainWindow):
             set_tone(self.lbl_service, "warning")
             tray_color = AMBER
         if missing_binary and not self.winws:
-            set_tone(self.lbl_service_sub, "error")
             tray_color = RED
 
         self._set_tray_state(tray_color)
